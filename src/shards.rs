@@ -3,13 +3,14 @@
 //! Shards fall into five trigger categories:
 //!  - Fire-time modifiers (Split, Refract, Mirror, Chromatic, Lens) — the
 //!    `compose_salvo` pipeline below threads through these in order.
-//!  - Hit-time effects (Diffract, Siphon, Frost) — applied in game.rs when
-//!    a beam damages an enemy.
-//!  - Timing modifier (Echo) — queues delayed re-fires; handled in game.rs.
+//!  - Hit-time effects (Diffract, Siphon, Frost) — applied in `src/game/combat.rs`
+//!    when a beam damages an enemy.
+//!  - Timing modifier (Echo) — queues delayed re-fires; handled in `src/game/combat.rs`
+//!    and `src/game/update.rs`.
 //!  - Passive / triggered effects (Halo, Cascade, Interference) — their own
-//!    update code in game.rs.
-//!  - Extra weapon emitters (Arc, Minefield, Lance) — timer-driven in game.rs.
-//!  - Defensive effects (Barrier, Thorns) — handled in game.rs.
+//!    update code in `src/game/` (`update.rs` and `combat.rs`).
+//!  - Extra weapon emitters (Arc, Minefield, Lance) — timer-driven in `src/game/weapons.rs`.
+//!  - Defensive effects (Barrier, Thorns) — handled in `src/game/combat.rs` and `src/game/update.rs`.
 
 use crate::entities::Enemy;
 use crate::math::Rng;
@@ -632,8 +633,8 @@ pub fn compose_salvo(
     }
 
     // Kaleidoscope evolution: 24 ring beams instead of 12 (the burst is fired
-    // separately in game.rs via fire_kaleidoscope_burst, but we add salvo ring
-    // beams here to reinforce the effect with higher beam count).
+    // separately in `src/game/combat.rs` via `fire_kaleidoscope_burst`, but we
+    // add salvo ring beams here to reinforce the effect with higher beam count).
     if inventory.has_evolution(EvolutionKind::Kaleidoscope) {
         let ring_count = 24usize;
         let step = std::f32::consts::TAU / ring_count as f32;
