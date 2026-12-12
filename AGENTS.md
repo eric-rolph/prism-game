@@ -35,4 +35,15 @@ npm run build
 - If you change Rust exports or simulation behavior, rebuild `web/wasm/` so TypeScript declarations and the generated WASM glue stay in sync.
 - Keep `web/src/main.ts` metadata arrays in index-lock with Rust enums and tables in `src/shards.rs`.
 - Treat `docs/DEVELOPMENT_ROADMAP.md` as the living planning source. Older docs are useful history, but the roadmap wins when statuses disagree.
-- `src/game.rs` is intentionally doing a lot today; prefer small, low-risk extractions around stable subsystems rather than broad rewrites during feature work.
+- Simulation logic is split into focused submodules under `src/game/` (`mod.rs`, `constants.rs`, `globe.rs`, `enemies.rs`, `boss.rs`, `weapons.rs`, `combat.rs`, `aim.rs`, `progression.rs`, `update.rs`, `render.rs`). Place new code in the matching submodule rather than regrowing a monolith:
+  - `mod.rs` — `Game` state, public API, and initialization
+  - `constants.rs` — tuning constants, audio event bitflags, and SDF shape IDs
+  - `globe.rs` — spherical globe math, tangent-plane projection, and capsule collision helpers
+  - `enemies.rs` — enemy stats, wave pacing, spawning, minibosses, and spatial separation
+  - `boss.rs` — boss spawning, phase state machines, attacks, weakpoints, and boss damage
+  - `weapons.rs` — extra weapon emitters (Arc, Minefield, Lance)
+  - `combat.rs` — primary salvos, beam collisions, death cascades, procs, dash blasts, and player damage/thorns
+  - `aim.rs` — Prism Focus aim-trainer, Ghost Sniper duels, Precision Lance, Resonance Surge, and Dead-Eye Overdrive
+  - `progression.rs` — XP, level-up modal & Relic Chests, shard/evolution/overclock application, halos, and telemetry
+  - `update.rs` — main per-frame simulation loop and Prism Obelisk updates
+  - `render.rs` — GPU draw-buffer generation (SDF circles, beams, aim targets, damage popups)

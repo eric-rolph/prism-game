@@ -97,7 +97,7 @@ npm run dev
 prism-game/
 ├── src/
 │   ├── lib.rs                      #[wasm_bindgen] surface + #[repr(C)] zero-copy GPU/popup/ghost structs
-│   ├── game.rs                     Simulation, 6 bosses, 13 enemies, Ghost Sniper Duels, Dead-Eye & Obelisks
+│   ├── game/                       Modular simulation (mod, constants, globe, enemies, boss, weapons, combat, aim, progression, update, render)
 │   ├── spatial.rs                  Zero-allocation flat spatial hash grid (O(N) broadphase & separation)
 │   ├── shards.rs                   23 shard operators, 19 synergies, 5 evolutions, 4 Hyper-Prism Overclocks, Banish
 │   ├── entities.rs                 PrismCore archetypes, enemies, bosses, PrismObelisk & GhostProfile

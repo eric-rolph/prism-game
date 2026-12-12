@@ -1,4 +1,4 @@
-//! Plain data structs for the entities the game tracks. Logic lives in game.rs.
+//! Plain data structs for the entities the game tracks. Logic lives in `src/game/`.
 
 use glam::Vec2;
 
