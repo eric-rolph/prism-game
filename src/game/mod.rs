@@ -26,8 +26,8 @@ use crate::entities::{
 };
 use crate::math::Rng;
 use crate::shards::{
-    compose_salvo, BeamRequest, EvolutionKind, Inventory, OverclockKind, ShardKind, UpgradeOffer,
-    SYNERGY_COUNT,
+    compose_salvo, BeamRequest, EvolutionKind, Inventory, OverclockKind, ShardKind, SpectralBand,
+    UpgradeOffer, SYNERGY_COUNT,
 };
 use crate::spatial::SpatialGrid;
 use crate::{AimTargetInstance, BeamInstance, CircleInstance, DamagePopup};
@@ -122,6 +122,7 @@ pub struct Game {
 
     fire_timer: f32,
     camera: Vec2,
+    player_frame: GlobeFrame,
 
     // Wave system.
     wave: u32,
@@ -220,6 +221,9 @@ pub struct Game {
 
     // Spatial hash grid for O(N) soft-separation & broadphase collision queries.
     spatial: SpatialGrid,
+    spatial_origin: Vec2,
+    spatial_count: usize,
+    spatial_dirty: bool,
 
     // Hit-flash: list of enemy indices that were hit this frame (used by draw).
     hit_flash_positions: Vec<Vec2>,
@@ -325,6 +329,7 @@ impl Game {
             rng: Rng::new(seed),
             fire_timer: 0.0,
             camera: Vec2::ZERO,
+            player_frame: GlobeFrame::from_pos(Vec2::ZERO),
             wave: 0,
             wave_timer: 0.0,
             spawn_timer: 0.5,
@@ -365,6 +370,9 @@ impl Game {
             endless_boss_cycle: 0,
             next_endless_boss_time: SESSION_LENGTH + 150.0,
             spatial: SpatialGrid::new(),
+            spatial_origin: Vec2::ZERO,
+            spatial_count: 0,
+            spatial_dirty: true,
             hit_flash_positions: Vec::new(),
             raw_popups: Vec::with_capacity(MAX_POPUPS_PER_FRAME),
             popup_buf: Vec::with_capacity(MAX_POPUPS_PER_FRAME),
@@ -789,7 +797,7 @@ impl Game {
     pub fn obelisk_camera_pos(&self) -> Vec2 {
         self.obelisk
             .as_ref()
-            .map(|o| nearest_globe_pos(self.camera, o.pos))
+            .map(|o| self.camera_project(o.pos))
             .unwrap_or(self.camera)
     }
 
@@ -868,12 +876,66 @@ impl Game {
     pub fn boss_camera_pos(&self) -> Vec2 {
         self.boss
             .as_ref()
-            .map(|b| nearest_globe_pos(self.camera, b.pos))
+            .map(|b| self.camera_project(b.pos))
             .unwrap_or(self.camera)
     }
 
     pub fn camera(&self) -> Vec2 {
         self.camera
+    }
+    pub fn cam_normal(&self) -> glam::Vec3 {
+        self.player_frame.normal
+    }
+    pub fn cam_east(&self) -> glam::Vec3 {
+        self.player_frame.east
+    }
+    pub fn cam_north(&self) -> glam::Vec3 {
+        self.player_frame.north
+    }
+
+    pub(super) fn sync_player_frame_from_pos(&mut self) {
+        let actual_n = globe_normal(self.player.pos);
+        if self.player_frame.normal.distance_squared(actual_n) > 1e-8 {
+            self.player_frame.transport_to_normal(actual_n);
+            self.camera = self.player.pos;
+        }
+    }
+
+    pub(super) fn move_player_frame(&mut self, surface_delta: Vec2) {
+        self.player_frame.move_by(surface_delta);
+        self.player.pos = self.player_frame.pos();
+        self.camera = self.player.pos;
+        self.spatial_dirty = true;
+    }
+
+    pub(super) fn shift_player_world(&mut self, delta_at_player: Vec2) {
+        move_on_globe(&mut self.player.pos, delta_at_player);
+        self.player_frame
+            .transport_to_normal(globe_normal(self.player.pos));
+        self.camera = self.player.pos;
+        self.spatial_dirty = true;
+    }
+
+    pub(super) fn camera_project(&self, world_pos: Vec2) -> Vec2 {
+        self.camera + self.player_frame.delta_to(world_pos)
+    }
+
+    pub(super) fn halo_world_pos(&self, h: &Halo, radius_mult: f32) -> Vec2 {
+        self.player_frame
+            .endpoint(Vec2::new(h.angle.cos(), h.angle.sin()) * h.radius * radius_mult)
+    }
+
+    pub(super) fn mark_spatial_dirty(&mut self) {
+        self.spatial_dirty = true;
+    }
+
+    pub(super) fn ensure_spatial_grid(&mut self) {
+        if self.spatial_dirty
+            || self.spatial_origin != self.player.pos
+            || self.spatial_count != self.enemies.len()
+        {
+            self.rebuild_spatial_grid();
+        }
     }
     pub fn circles(&self) -> &[CircleInstance] {
         &self.circle_buf
@@ -913,7 +975,7 @@ impl Game {
     }
     pub fn aim_last_hit_camera_pos(&self) -> Vec2 {
         self.aim_last_hit_pos
-            .map(|p| nearest_globe_pos(self.camera, p))
+            .map(|p| self.camera_project(p))
             .unwrap_or(self.camera)
     }
     pub fn aim_has_prev_link(&self) -> bool {

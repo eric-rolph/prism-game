@@ -138,6 +138,10 @@ pub struct Crystal {
     pub pos: Vec2,
     pub radius: f32,
     pub drift_vel: Vec2,
+    pub ior: f32,
+    pub dispersion: f32,
+    pub angle: f32,
+    pub spin: f32,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

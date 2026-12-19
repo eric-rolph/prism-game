@@ -163,6 +163,33 @@ impl Game {
     pub fn camera_y(&self) -> f32 {
         self.inner.camera().y
     }
+    pub fn cam_normal_x(&self) -> f32 {
+        self.inner.cam_normal().x
+    }
+    pub fn cam_normal_y(&self) -> f32 {
+        self.inner.cam_normal().y
+    }
+    pub fn cam_normal_z(&self) -> f32 {
+        self.inner.cam_normal().z
+    }
+    pub fn cam_east_x(&self) -> f32 {
+        self.inner.cam_east().x
+    }
+    pub fn cam_east_y(&self) -> f32 {
+        self.inner.cam_east().y
+    }
+    pub fn cam_east_z(&self) -> f32 {
+        self.inner.cam_east().z
+    }
+    pub fn cam_north_x(&self) -> f32 {
+        self.inner.cam_north().x
+    }
+    pub fn cam_north_y(&self) -> f32 {
+        self.inner.cam_north().y
+    }
+    pub fn cam_north_z(&self) -> f32 {
+        self.inner.cam_north().z
+    }
 
     // Zero-copy instance buffers.
     pub fn circles_ptr(&self) -> *const CircleInstance {

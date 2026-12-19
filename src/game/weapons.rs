@@ -208,7 +208,9 @@ impl Game {
             let end = tangent_endpoint_on_globe(pos, dir * reach);
             let thickness = 1.8 + arc_level as f32 * 0.12;
             for e in &mut self.enemies {
-                if capsule_circle_intersect_globe(pos, end, thickness * 0.5, e.pos, e.radius) {
+                if e.hp > 0.0
+                    && capsule_circle_intersect_globe(pos, end, thickness * 0.5, e.pos, e.radius)
+                {
                     e.hp -= damage;
                     if static_freeze {
                         e.slow_timer = e.slow_timer.max(FROST_SLOW_DURATION);
@@ -407,17 +409,17 @@ impl Game {
         let thickness = LANCE_THICKNESS + level as f32 * 0.65 + if rail_focus { 4.0 } else { 0.0 };
 
         self.fire_beam(
-            BeamRequest {
-                start: self.player.pos,
-                end: self.player.pos + dir * reach,
+            BeamRequest::straight(
+                self.player.pos,
+                self.player.pos + dir * reach,
                 thickness,
                 damage,
-                color: if surgical_drain {
+                if surgical_drain {
                     [0.72, 1.0, 0.88]
                 } else {
                     [1.0, 0.94, 0.58]
                 },
-            },
+            ),
             self.player.pos,
             false,
         );

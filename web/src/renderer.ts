@@ -82,6 +82,9 @@ export class Renderer {
   // Cached uniform locations.
   private uGridRes!: WebGLUniformLocation | null;
   private uGridCam!: WebGLUniformLocation | null;
+  private uGridCamNormal!: WebGLUniformLocation | null;
+  private uGridCamEast!: WebGLUniformLocation | null;
+  private uGridCamNorth!: WebGLUniformLocation | null;
   private uGridShake!: WebGLUniformLocation | null;
   private uGridRadius!: WebGLUniformLocation | null;
   private uGridTime!: WebGLUniformLocation | null;
@@ -185,6 +188,9 @@ export class Renderer {
     // Uniform lookups.
     this.uGridRes = gl.getUniformLocation(this.gridProg, 'u_resolution');
     this.uGridCam = gl.getUniformLocation(this.gridProg, 'u_camera');
+    this.uGridCamNormal = gl.getUniformLocation(this.gridProg, 'u_cam_normal');
+    this.uGridCamEast = gl.getUniformLocation(this.gridProg, 'u_cam_east');
+    this.uGridCamNorth = gl.getUniformLocation(this.gridProg, 'u_cam_north');
     this.uGridShake = gl.getUniformLocation(this.gridProg, 'u_shake');
     this.uGridRadius = gl.getUniformLocation(this.gridProg, 'u_arena_radius');
     this.uGridTime = gl.getUniformLocation(this.gridProg, 'u_time');
@@ -414,6 +420,7 @@ export class Renderer {
     time: number,
     arenaRadius: number,
     fx: RenderFxParams,
+    camBasis?: readonly [number, number, number, number, number, number, number, number, number],
   ): void {
     if (this.contextLost || pixelW < 2 || pixelH < 2) return;
     const gl = this.gl;
@@ -422,6 +429,24 @@ export class Renderer {
     const sceneFbo = this.sceneFbo!;
     const persistFbo = this.persistFbo!;
 
+    let cnx: number, cny: number, cnz: number;
+    let cex: number, cey: number, cez: number;
+    let cux: number, cuy: number, cuz: number;
+    if (camBasis) {
+      [cnx, cny, cnz, cex, cey, cez, cux, cuy, cuz] = camBasis;
+    } else {
+      const rSafe = Math.max(arenaRadius, 1.0);
+      const camLon = camera[0] / rSafe;
+      const camLat = camera[1] / rSafe;
+      const sLon = Math.sin(camLon);
+      const cLon = Math.cos(camLon);
+      const sLat = Math.sin(camLat);
+      const cLat = Math.cos(camLat);
+      cnx = sLon * cLat; cny = sLat; cnz = cLon * cLat;
+      cex = cLon; cey = 0.0; cez = -sLon;
+      cux = -sLon * sLat; cuy = cLat; cuz = -cLon * sLat;
+    }
+
     // ── Pass 1: Spherical crystal globe + starfield + caustics → HDR sceneFbo ──
     gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo.fb);
     gl.viewport(0, 0, pixelW, pixelH);
@@ -429,6 +454,9 @@ export class Renderer {
     gl.useProgram(this.gridProg);
     gl.uniform2f(this.uGridRes, viewW, viewH);
     gl.uniform2f(this.uGridCam, camera[0], camera[1]);
+    gl.uniform3f(this.uGridCamNormal, cnx, cny, cnz);
+    gl.uniform3f(this.uGridCamEast, cex, cey, cez);
+    gl.uniform3f(this.uGridCamNorth, cux, cuy, cuz);
     gl.uniform2f(this.uGridShake, shake[0], shake[1]);
     gl.uniform1f(this.uGridRadius, arenaRadius);
     gl.uniform1f(this.uGridTime, time);

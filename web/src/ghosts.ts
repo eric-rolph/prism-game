@@ -72,8 +72,17 @@ function saveLocalGhost(g: Omit<GhostSniperProfile, 'rosterIndex'>): void {
   } catch {}
 }
 
+function reconcileLocalGhost(oldId: string, nextGhost: Omit<GhostSniperProfile, 'rosterIndex'>): void {
+  try {
+    const prev = readLocalGhosts().filter((x) => x.id !== oldId && x.id !== nextGhost.id);
+    prev.unshift(nextGhost);
+    window.localStorage.setItem(LOCAL_GHOSTS_KEY, JSON.stringify(prev.slice(0, 12)));
+  } catch {}
+}
+
 export class GhostNetwork {
   private roster: GhostSniperProfile[] = [];
+  private activeGhostProvider: (() => number) | null = null;
   public online = false;
   public humanCount = 0;
   public totalDuels = 0;
@@ -82,15 +91,67 @@ export class GhostNetwork {
     this.rebuildRoster([...readLocalGhosts(), ...FALLBACK_ACES]);
   }
 
-  private rebuildRoster(items: Omit<GhostSniperProfile, 'rosterIndex'>[]): void {
-    const seen = new Set<string>();
-    const out: GhostSniperProfile[] = [];
-    for (const item of items) {
-      if (!item || seen.has(item.id)) continue;
-      seen.add(item.id);
-      out.push({ ...item, rosterIndex: out.length });
-      if (out.length >= 32) break;
+  public setActiveGhostProvider(provider: (() => number) | null): void {
+    this.activeGhostProvider = provider;
+  }
+
+  private getActiveGhostId(explicitId?: number): number {
+    if (typeof explicitId === 'number') return explicitId;
+    try {
+      return this.activeGhostProvider ? this.activeGhostProvider() : -1;
+    } catch {
+      return -1;
     }
+  }
+
+  private rebuildRoster(items: Omit<GhostSniperProfile, 'rosterIndex'>[], preserveIndex = -1): void {
+    const maxSlots = 32;
+    const preserved =
+      preserveIndex >= 0 && preserveIndex < maxSlots
+        ? (this.roster.find((g) => g.rosterIndex === preserveIndex) ?? this.roster[preserveIndex] ?? null)
+        : null;
+
+    const seen = new Set<string>();
+    if (preserved) seen.add(preserved.id);
+
+    const pool: Omit<GhostSniperProfile, 'rosterIndex'>[] = [];
+    for (const item of items) {
+      if (!item || !item.id || seen.has(item.id)) continue;
+      seen.add(item.id);
+      pool.push(item);
+      if (pool.length >= (preserved ? maxSlots - 1 : maxSlots)) break;
+    }
+
+    if (preserved) {
+      // Ensure enough filler items exist before preserveIndex so the active ghost stays pinned at its exact slot.
+      for (const prev of this.roster) {
+        if (pool.length >= preserveIndex) break;
+        if (!prev || !prev.id || seen.has(prev.id)) continue;
+        seen.add(prev.id);
+        pool.push(prev);
+      }
+      for (const ace of FALLBACK_ACES) {
+        if (pool.length >= preserveIndex) break;
+        if (seen.has(ace.id)) continue;
+        seen.add(ace.id);
+        pool.push(ace);
+      }
+
+      const out: GhostSniperProfile[] = [];
+      let poolCursor = 0;
+      const totalLen = Math.min(maxSlots, Math.max(preserveIndex + 1, pool.length + 1));
+      for (let idx = 0; idx < totalLen; idx++) {
+        if (idx === preserveIndex) {
+          out.push({ ...preserved, rosterIndex: idx });
+        } else if (poolCursor < pool.length) {
+          out.push({ ...pool[poolCursor++]!, rosterIndex: idx });
+        }
+      }
+      this.roster = out;
+      return;
+    }
+
+    const out: GhostSniperProfile[] = pool.map((item, idx) => ({ ...item, rosterIndex: idx }));
     if (out.length === 0) {
       for (const ace of FALLBACK_ACES) {
         out.push({ ...ace, rosterIndex: out.length });
@@ -108,7 +169,7 @@ export class GhostNetwork {
     return this.roster[idx] ?? null;
   }
 
-  public async fetchLiveRoster(): Promise<GhostSniperProfile[]> {
+  public async fetchLiveRoster(activeGhostId?: number): Promise<GhostSniperProfile[]> {
     try {
       const res = await fetch('/api/ghosts?limit=24', { cache: 'no-store' });
       if (!res.ok) return this.roster;
@@ -117,7 +178,10 @@ export class GhostNetwork {
         this.online = true;
         this.humanCount = Number(data.humanCount ?? 0);
         this.totalDuels = Number(data.totalDuels ?? 0);
-        this.rebuildRoster([...data.ghosts, ...readLocalGhosts(), ...FALLBACK_ACES]);
+        this.rebuildRoster(
+          [...data.ghosts, ...readLocalGhosts(), ...FALLBACK_ACES],
+          this.getActiveGhostId(activeGhostId),
+        );
       }
     } catch {
       // Offline / local Vite dev fallback works seamlessly with local + Ace ghosts!
@@ -136,8 +200,9 @@ export class GhostNetwork {
     wave: number;
     topShard: string;
   }): Promise<boolean> {
+    const localId = `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const entry: Omit<GhostSniperProfile, 'rosterIndex'> = {
-      id: `local-${Date.now().toString(36)}`,
+      id: localId,
       callsign: sanitizeCallsign(payload.callsign),
       core: payload.core,
       style: payload.style,
@@ -151,7 +216,7 @@ export class GhostNetwork {
       isHuman: true,
     };
     saveLocalGhost(entry);
-    this.rebuildRoster([entry, ...this.roster]);
+    this.rebuildRoster([entry, ...this.roster], this.getActiveGhostId());
 
     try {
       const res = await fetch('/api/ghosts', {
@@ -163,6 +228,24 @@ export class GhostNetwork {
         const data = await res.json();
         this.online = true;
         if (typeof data?.humanCount === 'number') this.humanCount = data.humanCount;
+        if (typeof data?.id === 'string' && data.id.length > 0) {
+          const reconciled: Omit<GhostSniperProfile, 'rosterIndex'> = {
+            ...entry,
+            id: data.id,
+            callsign: typeof data.callsign === 'string' ? sanitizeCallsign(data.callsign) : entry.callsign,
+          };
+          reconcileLocalGhost(localId, reconciled);
+          const preserveIdx = this.getActiveGhostId();
+          const replaced = this.roster.map((g) => (g.id === localId ? { ...g, ...reconciled } : g));
+          // Update active roster in-place if preserved slot held localId so rebuildRoster preserves reconciled ID.
+          if (preserveIdx >= 0 && this.roster[preserveIdx]?.id === localId) {
+            this.roster[preserveIdx] = { ...this.roster[preserveIdx]!, ...reconciled };
+          }
+          this.rebuildRoster(
+            [reconciled, ...replaced.filter((g) => g.id !== reconciled.id)],
+            preserveIdx,
+          );
+        }
         return true;
       }
     } catch {}
@@ -170,12 +253,16 @@ export class GhostNetwork {
   }
 
   public reportDuelWins(wins: number): void {
-    if (wins <= 0) return;
-    this.totalDuels += wins;
-    fetch('/api/ghosts/duel', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ wins }),
-    }).catch(() => {});
+    const count = Math.floor(wins);
+    if (!Number.isFinite(count) || count <= 0) return;
+    this.totalDuels += count;
+    const reports = Math.min(10, count);
+    for (let i = 0; i < reports; i++) {
+      fetch('/api/ghosts/duel', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ wins: 1 }),
+      }).catch(() => {});
+    }
   }
 }

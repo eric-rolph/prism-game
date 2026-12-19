@@ -11,6 +11,8 @@ const INV_CELL_SIZE: f32 = 1.0 / CELL_SIZE;
 const GRID_DIM: usize = 32;
 const GRID_CELLS: usize = GRID_DIM * GRID_DIM;
 const HALF_EXTENT: f32 = (GRID_DIM as f32 * 0.5) * CELL_SIZE; // 1152.0 world units
+/// Padding matching maximum enemy hitbox radius (`PULSAR_PULSE_RADIUS = 42.0`).
+const QUERY_ENTITY_PAD: f32 = 42.0;
 
 pub struct SpatialGrid {
     head: [i32; GRID_CELLS],
@@ -129,7 +131,7 @@ impl SpatialGrid {
     where
         F: FnMut(usize),
     {
-        let pad = Vec2::splat(radius + 28.0);
+        let pad = Vec2::splat(radius + QUERY_ENTITY_PAD);
         self.query_aabb(center - pad, center + pad, visit);
     }
 
@@ -139,7 +141,7 @@ impl SpatialGrid {
     where
         F: FnMut(usize),
     {
-        let pad = Vec2::splat(half_width + 32.0);
+        let pad = Vec2::splat(half_width + QUERY_ENTITY_PAD);
         let min_p = a.min(b) - pad;
         let max_p = a.max(b) + pad;
         self.query_aabb(min_p, max_p, visit);

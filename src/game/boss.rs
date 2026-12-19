@@ -108,6 +108,7 @@ impl Game {
         });
         self.screen_flash = self.screen_flash.max(0.65);
         self.hit_stop_pulse = self.hit_stop_pulse.max(0.50);
+        self.mark_spatial_dirty();
     }
 
     pub(super) fn maybe_spawn_endless_boss(&mut self) {
@@ -422,7 +423,13 @@ impl Game {
                     let stunned = boss.stun_timer > 0.0;
                     let dir = nearest_globe_delta(boss.pos, player_pos_snap).normalize_or_zero();
                     if !stunned {
+                        let old_bpos = boss.pos;
                         move_on_globe(&mut boss.pos, dir * boss.speed * dt);
+                        if boss.kind == BossKind::MirrorSovereign && boss.aim_charge > 0.0 {
+                            boss.aim_dir =
+                                parallel_transport_2d(old_bpos, boss.pos, boss.aim_dir)
+                                    .normalize_or_zero();
+                        }
                     }
 
                     match boss.kind {
@@ -916,13 +923,14 @@ impl Game {
     pub(super) fn update_void_shockwaves(&mut self, dt: f32) {
         let player_pos = self.player.pos;
         let player_r = self.player.radius;
+        let player_alt = self.player.altitude;
         let iframe = self.player.iframe_timer;
         let mut hit_damage = 0.0f32;
         for sw in &mut self.void_shockwaves {
             let prev_r = sw.current_radius();
             sw.life += dt;
             let curr_r = sw.current_radius();
-            if !sw.hit_player && iframe <= 0.0 {
+            if !sw.hit_player && iframe <= 0.0 && player_alt < 0.14 {
                 let dist = nearest_globe_delta(sw.pos, player_pos).length();
                 if dist >= prev_r - player_r && dist <= curr_r + player_r {
                     sw.hit_player = true;
@@ -948,48 +956,147 @@ impl Game {
         pos
     }
 
-    /// Returns Some((impact_pos, lobe_just_died)) on hit, None on miss.
-    pub(super) fn damage_boss_with_beam(
+    pub(super) fn sentinel_ray_shield_hit(
+        &self,
+        cur_pos: Vec2,
+        cur_dir: Vec2,
+        max_dist: f32,
+        cap_half: f32,
+        skip_shield: Option<usize>,
+    ) -> Option<(f32, usize, Vec2, Vec2)> {
+        let boss = self.boss.as_ref()?;
+        if boss.state != BossState::Active || boss.kind != BossKind::Sentinel || boss.hp <= 0.0 {
+            return None;
+        }
+        let o_b = nearest_globe_delta(boss.pos, cur_pos);
+        let d_b = parallel_transport_2d(cur_pos, boss.pos, cur_dir).normalize_or_zero();
+        let s_boss = ray_circle_first_hit(o_b, d_b, max_dist, Vec2::ZERO, boss.radius + cap_half)
+            .map(|(s, _, _)| s);
+
+        let mut best: Option<(f32, usize, Vec2, Vec2)> = None;
+        for i in 0..boss.shield_hp.len() {
+            if boss.shield_hp[i] <= 0.0 || Some(i) == skip_shield {
+                continue;
+            }
+            let shield_pos = Self::sentinel_shield_pos(boss, i);
+            let o_s = nearest_globe_delta(shield_pos, cur_pos);
+            let d_s = parallel_transport_2d(cur_pos, shield_pos, cur_dir).normalize_or_zero();
+            if d_s.length_squared() < 1e-6 {
+                continue;
+            }
+            if let Some((s_shield, hit_local, normal)) = ray_circle_first_hit(
+                o_s,
+                d_s,
+                max_dist,
+                Vec2::ZERO,
+                SENTINEL_SHIELD_RADIUS + cap_half,
+            ) {
+                if s_boss.is_none_or(|sb| s_shield <= sb)
+                    && best.as_ref().is_none_or(|(bs, _, _, _)| s_shield < *bs)
+                {
+                    let hit_pos = tangent_endpoint_on_globe(shield_pos, hit_local);
+                    let d_refl_s = (d_s - 2.0 * d_s.dot(normal) * normal).normalize_or_zero();
+                    let refl_dir =
+                        parallel_transport_2d(shield_pos, hit_pos, d_refl_s).normalize_or_zero();
+                    best = Some((s_shield, i, hit_pos, refl_dir));
+                }
+            }
+        }
+        best
+    }
+
+    pub(super) fn damage_sentinel_shield(&mut self, shield_idx: usize, damage: f32) -> Option<(Vec2, bool)> {
+        let boss = self.boss.as_mut()?;
+        if boss.state != BossState::Active || boss.kind != BossKind::Sentinel {
+            return None;
+        }
+        if shield_idx >= boss.shield_hp.len() || boss.shield_hp[shield_idx] <= 0.0 {
+            return None;
+        }
+        let shield_pos = Self::sentinel_shield_pos(boss, shield_idx);
+        boss.shield_hp[shield_idx] = (boss.shield_hp[shield_idx] - damage).max(0.0);
+        let just_broken = boss.shield_hp[shield_idx] <= 0.0;
+        self.hit_flash_positions.push(shield_pos);
+        Some((shield_pos, just_broken))
+    }
+
+    /// Returns Some((impact_pos, shield_broken)) on hit, None on miss.
+    /// Deduplicates hits across segments of one logical ray via `hit_boss_body` / `hit_hydra_lobes`.
+    pub(super) fn damage_boss_with_beam_dedup(
         &mut self,
         start: Vec2,
         end: Vec2,
         cap_half: f32,
         damage: f32,
+        hit_boss_body: &mut bool,
+        hit_hydra_lobes: &mut [bool; 3],
+        skip_sentinel_shield: Option<usize>,
     ) -> Option<(Vec2, bool)> {
         let boss = self.boss.as_mut()?;
-        if boss.state != BossState::Active {
+        if boss.state != BossState::Active || boss.hp <= 0.0 {
             return None;
         }
 
+        let ray_delta = nearest_globe_delta(start, end);
+        let ray_len = ray_delta.length();
+        let ray_dir = if ray_len > 1e-4 {
+            ray_delta / ray_len
+        } else {
+            Vec2::X
+        };
+
         match boss.kind {
             BossKind::Sentinel => {
+                let mut best_shield: Option<(f32, usize, Vec2)> = None;
                 for i in 0..boss.shield_hp.len() {
-                    if boss.shield_hp[i] <= 0.0 {
+                    if boss.shield_hp[i] <= 0.0 || Some(i) == skip_sentinel_shield {
                         continue;
                     }
                     let shield_pos = Self::sentinel_shield_pos(boss, i);
-                    if capsule_circle_intersect_globe(
-                        start,
-                        end,
-                        cap_half,
-                        shield_pos,
-                        SENTINEL_SHIELD_RADIUS,
+                    let o_s = nearest_globe_delta(shield_pos, start);
+                    let d_s = parallel_transport_2d(start, shield_pos, ray_dir).normalize_or_zero();
+                    if let Some((s, _, _)) = ray_circle_first_hit(
+                        o_s,
+                        d_s,
+                        ray_len,
+                        Vec2::ZERO,
+                        SENTINEL_SHIELD_RADIUS + cap_half,
                     ) {
-                        boss.shield_hp[i] = (boss.shield_hp[i] - damage).max(0.0);
-                        let just_broken = boss.shield_hp[i] <= 0.0;
+                        if best_shield.is_none_or(|(bs, _, _)| s < bs) {
+                            best_shield = Some((s, i, shield_pos));
+                        }
+                    }
+                }
+                let o_b = nearest_globe_delta(boss.pos, start);
+                let d_b = parallel_transport_2d(start, boss.pos, ray_dir).normalize_or_zero();
+                let s_boss = if *hit_boss_body {
+                    None
+                } else {
+                    ray_circle_first_hit(o_b, d_b, ray_len, Vec2::ZERO, boss.radius + cap_half)
+                        .map(|(s, _, _)| s)
+                };
+
+                if let Some((s_shield, idx, shield_pos)) = best_shield {
+                    if s_boss.is_none_or(|sb| s_shield <= sb) {
+                        boss.shield_hp[idx] = (boss.shield_hp[idx] - damage).max(0.0);
+                        let just_broken = boss.shield_hp[idx] <= 0.0;
                         self.hit_flash_positions.push(shield_pos);
                         return Some((shield_pos, just_broken));
                     }
                 }
-                if capsule_circle_intersect_globe(start, end, cap_half, boss.pos, boss.radius) {
+                if !*hit_boss_body
+                    && capsule_circle_intersect_globe(start, end, cap_half, boss.pos, boss.radius)
+                {
+                    *hit_boss_body = true;
                     boss.hp -= damage;
                     self.hit_flash_positions.push(boss.pos);
                     return Some((boss.pos, false));
                 }
             }
             BossKind::Hydra => {
+                let mut best_lobe: Option<(f32, usize, Vec2)> = None;
                 for i in 0..3usize {
-                    if boss.lobe_hp[i] <= 0.0 {
+                    if boss.lobe_hp[i] <= 0.0 || hit_hydra_lobes[i] {
                         continue;
                     }
                     let lobe_pos = Self::hydra_lobe_pos(boss, i);
@@ -1000,18 +1107,39 @@ impl Game {
                         lobe_pos,
                         HYDRA_LOBE_RADIUS,
                     ) {
-                        boss.lobe_hp[i] = (boss.lobe_hp[i] - damage).max(0.0);
-                        self.hit_flash_positions.push(lobe_pos);
-                        return Some((lobe_pos, false));
+                        let o_l = nearest_globe_delta(lobe_pos, start);
+                        let d_l =
+                            parallel_transport_2d(start, lobe_pos, ray_dir).normalize_or_zero();
+                        let s = ray_circle_first_hit(
+                            o_l,
+                            d_l,
+                            ray_len,
+                            Vec2::ZERO,
+                            HYDRA_LOBE_RADIUS + cap_half,
+                        )
+                        .map(|(s, _, _)| s)
+                        .unwrap_or(0.0);
+                        if best_lobe.is_none_or(|(bl, _, _)| s < bl) {
+                            best_lobe = Some((s, i, lobe_pos));
+                        }
                     }
+                }
+                if let Some((_, i, lobe_pos)) = best_lobe {
+                    hit_hydra_lobes[i] = true;
+                    boss.lobe_hp[i] = (boss.lobe_hp[i] - damage).max(0.0);
+                    self.hit_flash_positions.push(lobe_pos);
+                    return Some((lobe_pos, false));
                 }
             }
             BossKind::VoidPrism
             | BossKind::PrismLattice
             | BossKind::MirrorSovereign
             | BossKind::ChronoEclipse => {
-                let mult = if boss.stun_timer > 0.0 { 1.75 } else { 1.0 };
-                if capsule_circle_intersect_globe(start, end, cap_half, boss.pos, boss.radius) {
+                if !*hit_boss_body
+                    && capsule_circle_intersect_globe(start, end, cap_half, boss.pos, boss.radius)
+                {
+                    *hit_boss_body = true;
+                    let mult = if boss.stun_timer > 0.0 { 1.75 } else { 1.0 };
                     boss.hp -= damage * mult;
                     self.hit_flash_positions.push(boss.pos);
                     return Some((boss.pos, false));
@@ -1019,6 +1147,27 @@ impl Game {
             }
         }
         None
+    }
+
+    /// Returns Some((impact_pos, lobe_just_died)) on hit, None on miss.
+    pub(super) fn damage_boss_with_beam(
+        &mut self,
+        start: Vec2,
+        end: Vec2,
+        cap_half: f32,
+        damage: f32,
+    ) -> Option<(Vec2, bool)> {
+        let mut hit_boss = false;
+        let mut hit_lobes = [false; 3];
+        self.damage_boss_with_beam_dedup(
+            start,
+            end,
+            cap_half,
+            damage,
+            &mut hit_boss,
+            &mut hit_lobes,
+            None,
+        )
     }
 
     pub(super) fn fire_shield_break_burst(&mut self, shield_pos: Vec2) {

@@ -120,6 +120,9 @@ impl Game {
         let enemies = &self.enemies;
         self.spatial
             .rebuild(enemies.len(), |i| nearest_globe_delta(origin, enemies[i].pos));
+        self.spatial_origin = origin;
+        self.spatial_count = enemies.len();
+        self.spatial_dirty = false;
     }
 
     pub(super) fn separate_enemies(&mut self, dt: f32) {
@@ -160,10 +163,15 @@ impl Game {
                 pushes[i] = acc.normalize_or_zero() * (ENEMY_SEPARATION_SPEED * len * dt);
             }
         }
+        let mut moved = false;
         for (i, push) in pushes.into_iter().enumerate() {
             if push.length_squared() > 1e-6 {
                 move_on_globe(&mut self.enemies[i].pos, push);
+                moved = true;
             }
+        }
+        if moved {
+            self.spatial_dirty = true;
         }
     }
 
@@ -189,6 +197,7 @@ impl Game {
             link_id: 0,
             shield_broken_timer: 0.0,
         });
+        self.spatial_dirty = true;
     }
 
     fn mini_boss_active_count(&self) -> usize {
@@ -312,6 +321,7 @@ impl Game {
             link_id: 0,
             shield_broken_timer: 0.0,
         });
+        self.spatial_dirty = true;
     }
 
     pub(super) fn on_miniboss_death(&mut self, pos: Vec2, mini_boss: MiniBossKind) {
@@ -498,6 +508,7 @@ impl Game {
                 shield_broken_timer: 0.0,
             });
         }
+        self.spatial_dirty = true;
     }
 
     pub(super) fn maybe_fire_wave_event(&mut self) {
@@ -731,6 +742,7 @@ impl Game {
         let nearest_enemy = self
             .enemies
             .iter()
+            .filter(|e| e.hp > 0.0)
             .map(|e| {
                 let delta = nearest_globe_delta(origin, e.pos);
                 (origin + delta, delta.length_squared())
@@ -739,7 +751,7 @@ impl Game {
             .map(|(p, d)| (p, d));
 
         let nearest_boss = self.boss.as_ref().and_then(|b| {
-            if b.state != BossState::Active {
+            if b.state != BossState::Active || b.hp <= 0.0 {
                 return None;
             }
             match b.kind {
@@ -776,6 +788,7 @@ impl Game {
         let mut by_dist: Vec<(Vec2, f32)> = self
             .enemies
             .iter()
+            .filter(|e| e.hp > 0.0)
             .map(|e| {
                 let delta = nearest_globe_delta(self.player.pos, e.pos);
                 (self.player.pos + delta, delta.length_squared())

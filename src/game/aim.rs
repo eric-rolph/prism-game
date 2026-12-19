@@ -32,7 +32,7 @@ impl Game {
         }
 
         let aim_tangent = unproject_globe_offset(self.aim_screen_offset);
-        let aim_world = tangent_endpoint_on_globe(self.player.pos, aim_tangent);
+        let aim_world = self.player_frame.endpoint(aim_tangent);
         let tier = self.aim_tier.clamp(1, 10) as f32;
         let lens_lvl = self.inventory.level(ShardKind::Lens) as f32;
         let frost_lvl = self.inventory.level(ShardKind::Frost) as f32;
@@ -59,6 +59,7 @@ impl Game {
                 }
             }
             if candidate.is_none() {
+                self.ensure_spatial_grid();
                 let local_aim = nearest_globe_delta(self.player.pos, aim_world);
                 let mut best: Option<(Vec2, f32)> = None;
                 self.spatial.query_circle(local_aim, 48.0, |idx| {
@@ -122,7 +123,7 @@ impl Game {
                 t.orbit_angle += angular_speed * dt;
                 let r_mod = t.orbit_radius + (t.strafe_phase * 1.4).cos() * (22.0 + tier * 3.2);
                 let offset = Vec2::new(t.orbit_angle.cos(), t.orbit_angle.sin()) * r_mod;
-                t.pos = tangent_endpoint_on_globe(self.player.pos, offset);
+                t.pos = self.player_frame.endpoint(offset);
             }
             // Sniper lock warning ping when < 30% lock time remains!
             if !t.warned && t.life >= t.max_life * 0.70 {
@@ -231,9 +232,11 @@ impl Game {
             }
         }
         if !self.aim_hovering_target {
+            self.ensure_spatial_grid();
             let local_aim = nearest_globe_delta(self.player.pos, aim_world);
             self.spatial.query_circle(local_aim, 28.0, |idx| {
                 if idx < self.enemies.len()
+                    && self.enemies[idx].hp > 0.0
                     && globe_distance(aim_world, self.enemies[idx].pos)
                         <= self.enemies[idx].radius + 14.0
                 {
@@ -523,6 +526,7 @@ impl Game {
                     color: col,
                     is_echo: true,
                 });
+                self.ensure_spatial_grid();
                 let local_a = nearest_globe_delta(self.player.pos, pos);
                 let local_b = nearest_globe_delta(self.player.pos, end);
                 let mut hits = Vec::new();
@@ -853,7 +857,7 @@ impl Game {
             if offset.length() < 92.0 {
                 continue;
             }
-            let world = tangent_endpoint_on_globe(self.player.pos, offset);
+            let world = self.player_frame.endpoint(offset);
             if let Some(prev) = avoid {
                 if globe_distance(prev, world) < min_jump {
                     continue;
@@ -862,7 +866,8 @@ impl Game {
             return world;
         }
         let a = self.rng.angle();
-        tangent_endpoint_on_globe(self.player.pos, Vec2::new(a.cos(), a.sin()) * 175.0)
+        self.player_frame
+            .endpoint(Vec2::new(a.cos(), a.sin()) * 175.0)
     }
 
     fn spawn_next_aim_drill(&mut self) {
@@ -903,10 +908,9 @@ impl Game {
             AimDrillKind::Track => {
                 let angle = self.rng.angle();
                 let orbit_radius = (155.0 + tier * 6.0).min(self.screen_size.y * 0.30).max(115.0);
-                let pos = tangent_endpoint_on_globe(
-                    self.player.pos,
-                    Vec2::new(angle.cos(), angle.sin()) * orbit_radius,
-                );
+                let pos = self
+                    .player_frame
+                    .endpoint(Vec2::new(angle.cos(), angle.sin()) * orbit_radius);
                 self.aim_targets.push(AimTarget {
                     pos,
                     radius: (29.0 - tier * 1.0).max(18.0),
@@ -1064,6 +1068,7 @@ impl Game {
                 is_echo: !allow_shard_procs,
             });
 
+            self.ensure_spatial_grid();
             let a_local = Vec2::ZERO;
             let b_local = nearest_globe_delta(self.player.pos, end);
             let mut candidates = Vec::new();

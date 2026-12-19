@@ -18,11 +18,43 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Install Rust (stable)
+      - name: Install Rust (stable, wasm32 target)
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
 
       - name: Run simulation smoke tests
         run: cargo test
+
+      - name: Install wasm-pack
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+
+      - name: Install Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build WASM bindings for web typecheck/build
+        run: wasm-pack build --dev --target web --out-dir web/wasm --out-name prism
+
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Typecheck web frontend
+        working-directory: web
+        run: npx tsc --noEmit
+
+      - name: Build web frontend
+        working-directory: web
+        run: npm run build
+
+      - name: Syntax check worker & run JS tests
+        run: |
+          node --check worker/index.js
+          node --test tests/*.test.mjs

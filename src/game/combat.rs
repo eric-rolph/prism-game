@@ -30,7 +30,9 @@ impl Game {
         slow_duration: f32,
         boss_mult: f32,
     ) -> u32 {
+        self.ensure_spatial_grid();
         let mut hits = 0;
+        let mut any_moved = false;
         let origin_local = nearest_globe_delta(self.player.pos, origin);
         let mut candidates: Vec<usize> = Vec::new();
         self.spatial.query_circle(origin_local, radius, |idx| {
@@ -52,6 +54,7 @@ impl Game {
                     let away = nearest_globe_delta(origin, e.pos).normalize_or_zero();
                     let dir = if impulse >= 0.0 { away } else { -away };
                     move_on_globe(&mut e.pos, dir * impulse.abs() * falloff);
+                    any_moved = true;
                 }
                 if slow_duration > 0.0 {
                     e.slow_timer = e.slow_timer.max(slow_duration * (0.45 + 0.55 * falloff));
@@ -62,6 +65,9 @@ impl Game {
                 self.push_popup(epos, dealt, if dealt >= 95.0 { POPUP_CRIT } else { POPUP_NORMAL });
                 hits += 1;
             }
+        }
+        if any_moved {
+            self.rebuild_spatial_grid();
         }
         hits + self.damage_boss_area(origin, radius, damage, boss_mult)
     }
@@ -104,9 +110,14 @@ impl Game {
         for i in 0..5 {
             let a = base_angle + (i as f32 - 2.0) * 0.58;
             let beam_dir = Vec2::new(a.cos(), a.sin());
+            let end = if globe_distance(pos, self.player.pos) < 1.0 {
+                self.player_frame.endpoint(beam_dir * radius * 0.78)
+            } else {
+                tangent_endpoint_on_globe(pos, beam_dir * radius * 0.78)
+            };
             self.beams.push(Beam {
                 start: pos,
-                end: tangent_endpoint_on_globe(pos, beam_dir * radius * 0.78),
+                end,
                 life: 0.0,
                 max_life: 0.13,
                 thickness: 2.4 + phase_step * 0.18,
@@ -158,6 +169,7 @@ impl Game {
         let mut local_enemies: Vec<Enemy> = self
             .enemies
             .iter()
+            .filter(|e| e.hp > 0.0)
             .cloned()
             .map(|mut e| {
                 e.pos = nearest_globe_pos(origin, e.pos);
@@ -165,11 +177,11 @@ impl Game {
             })
             .collect();
         if let Some(boss) = &self.boss {
-            if boss.state == BossState::Active {
+            if boss.state == BossState::Active && boss.hp > 0.0 {
                 match boss.kind {
                     BossKind::Hydra => {
                         for i in 0..3usize {
-                            if boss.lobe_alive[i] {
+                            if boss.lobe_alive[i] && boss.lobe_hp[i] > 0.0 {
                                 let lp = Self::hydra_lobe_pos(boss, i);
                                 local_enemies.push(Enemy {
                                     pos: nearest_globe_pos(origin, lp),
@@ -234,15 +246,15 @@ impl Game {
         {
             self.prism_cannon_timer = PRISM_CANNON_INTERVAL;
             let base = &salvo[0];
-            let dir = (base.end - base.start).normalize_or_zero();
-            let reach = (base.end - base.start).length();
-            let core = BeamRequest {
-                start: base.start,
-                end: base.start + dir * reach,
-                thickness: base.thickness * PRISM_CANNON_THICKNESS_MULT,
-                damage: base.damage * PRISM_CANNON_DAMAGE_MULT,
-                color: [1.0, 1.0, 1.0],
-            };
+            let dir = base.initial_dir();
+            let reach = base.total_length();
+            let core = BeamRequest::straight(
+                base.start,
+                base.start + dir * reach,
+                base.thickness * PRISM_CANNON_THICKNESS_MULT,
+                base.damage * PRISM_CANNON_DAMAGE_MULT,
+                [1.0, 1.0, 1.0],
+            );
             self.fire_beam(core, origin, is_echo);
         }
 
@@ -256,14 +268,15 @@ impl Game {
             let dir = if self.aim_active && origin == self.player.pos {
                 let aim_t = unproject_globe_offset(self.aim_screen_offset);
                 if aim_t.length_squared() > 4.0 {
-                    aim_t.normalize()
+                    let aim_world = self.player_frame.endpoint(aim_t);
+                    nearest_globe_delta(origin, aim_world).normalize_or_zero()
                 } else {
-                    (base.end - base.start).normalize_or_zero()
+                    base.initial_dir()
                 }
             } else {
-                (base.end - base.start).normalize_or_zero()
+                base.initial_dir()
             };
-            let reach = (base.end - base.start).length() * 1.15;
+            let reach = base.total_length() * 1.15;
             let hue = (self.time * 2.4) % 1.0;
             let surge_col = if self.surge_tier() >= 4 {
                 [
@@ -275,13 +288,13 @@ impl Game {
                 [1.0, 0.88, 0.34]
             };
             self.fire_beam(
-                BeamRequest {
-                    start: base.start,
-                    end: base.start + dir * reach,
-                    thickness: base.thickness * 1.45,
-                    damage: base.damage * 1.35,
-                    color: surge_col,
-                },
+                BeamRequest::straight(
+                    base.start,
+                    base.start + dir * reach,
+                    base.thickness * 1.45,
+                    base.damage * 1.35,
+                    surge_col,
+                ),
                 origin,
                 false,
             );
@@ -306,110 +319,701 @@ impl Game {
     }
 
     pub(super) fn fire_beam(&mut self, req: BeamRequest, origin: Vec2, is_echo: bool) {
+        self.ensure_spatial_grid();
         let diffract = self.inventory.level(ShardKind::Diffract);
         let siphon = self.inventory.level(ShardKind::Siphon);
         let frost = self.inventory.level(ShardKind::Frost);
-        let mut impacts: Vec<Vec2> = Vec::new();
-        let mut hit_count: u32 = 0;
-        let (start, end) = tangent_segment_on_globe(origin, req.start, req.end);
-
-        // Synergy: BLIZZARD (Split+Frost 3+) — frozen enemies take +40% damage.
         let blizzard = self
             .inventory
             .has_synergy(ShardKind::Split, ShardKind::Frost);
-
-        // Primary damage pass (spatial-grid accelerated broadphase).
-        let player_origin = self.player.pos;
-        let a_local = nearest_globe_delta(player_origin, start);
-        let b_local = nearest_globe_delta(player_origin, end);
-        let mut candidates: Vec<usize> = Vec::new();
-        self.spatial
-            .query_segment(a_local, b_local, req.thickness * 0.5, |idx| {
-                if idx < self.enemies.len() {
-                    candidates.push(idx);
-                }
-            });
-        let heavy_shot = req.damage >= 90.0;
         let global_dmg = self.global_damage_mult();
         let crit_chance = self.global_crit_chance();
-        let beam_dir = nearest_globe_delta(start, end).normalize_or_zero();
-        let mut reflected_rays: Vec<(Vec2, Vec2)> = Vec::new();
-        for idx in candidates {
-            let e = &mut self.enemies[idx];
-            if capsule_circle_intersect_globe(start, end, req.thickness * 0.5, e.pos, e.radius) {
-                let is_blizzard_crit = blizzard && e.slow_timer > 0.0;
-                let is_optical_crit = crit_chance > 0.0 && self.rng.unit() < crit_chance;
-                let mut dmg = req.damage * global_dmg;
-                if is_blizzard_crit {
-                    dmg *= 1.4;
+
+        let mut pts = Vec::with_capacity(2 + req.waypoints.len());
+        pts.push(req.start);
+        pts.extend_from_slice(&req.waypoints);
+        pts.push(req.end);
+
+        let mut initial_steps: Vec<(f32, f32, f32)> = Vec::new();
+        let mut prev_flat_dir = Vec2::ZERO;
+        let mut initial_dir = Vec2::ZERO;
+        for i in 0..pts.len().saturating_sub(1) {
+            let d = pts[i + 1] - pts[i];
+            let len = d.length();
+            if len < 1e-4 {
+                continue;
+            }
+            let flat_dir = d / len;
+            if initial_steps.is_empty() {
+                initial_dir = flat_dir;
+                prev_flat_dir = flat_dir;
+                initial_steps.push((1.0, 0.0, len));
+            } else {
+                let cos_a = prev_flat_dir.dot(flat_dir).clamp(-1.0, 1.0);
+                let sin_a = prev_flat_dir.perp_dot(flat_dir);
+                prev_flat_dir = flat_dir;
+                initial_steps.push((cos_a, sin_a, len));
+            }
+        }
+        if initial_steps.is_empty() {
+            return;
+        }
+        let start_pos = tangent_point_on_globe(origin, pts[0]);
+        let start_dir = parallel_transport_2d(origin, start_pos, initial_dir).normalize_or_zero();
+        if start_dir.length_squared() < 1e-6 {
+            return;
+        }
+
+        const MAX_OPTICAL_DEPTH: u8 = 6;
+        const MAX_RAY_SEGMENTS_PER_FIRE: usize = 32;
+
+        #[derive(Clone)]
+        struct PendingRay {
+            pos: Vec2,
+            dir: Vec2,
+            steps: Vec<(f32, f32, f32)>,
+            thickness: f32,
+            damage: f32,
+            color: [f32; 3],
+            band: SpectralBand,
+            is_echo: bool,
+            depth: u8,
+            energy_frac: f32,
+            allow_diffract: bool,
+            skip_enemy: Option<usize>,
+            skip_sentinel_shield: Option<usize>,
+            inside_crystal: Option<usize>,
+        }
+
+        enum OpticalHit {
+            ReflectorShield {
+                s: f32,
+                enemy_idx: usize,
+                hit_pos: Vec2,
+                refl_dir: Vec2,
+            },
+            SentinelShield {
+                s: f32,
+                shield_idx: usize,
+                hit_pos: Vec2,
+                refl_dir: Vec2,
+            },
+            Crystal {
+                s: f32,
+                crystal_idx: usize,
+                c_pos: Vec2,
+                hit_local: Vec2,
+                outward_normal: Vec2,
+                d_c: Vec2,
+                entering: bool,
+                hit_pos: Vec2,
+            },
+        }
+
+        impl OpticalHit {
+            fn s(&self) -> f32 {
+                match *self {
+                    Self::ReflectorShield { s, .. }
+                    | Self::SentinelShield { s, .. }
+                    | Self::Crystal { s, .. } => s,
                 }
-                if is_optical_crit {
-                    dmg *= 1.85;
+            }
+        }
+
+        let mut ray_queue = std::collections::VecDeque::new();
+        ray_queue.push_back(PendingRay {
+            pos: start_pos,
+            dir: start_dir,
+            steps: initial_steps,
+            thickness: req.thickness,
+            damage: req.damage,
+            color: req.color,
+            band: req.band,
+            is_echo,
+            depth: 0,
+            energy_frac: 1.0,
+            allow_diffract: true,
+            skip_enemy: None,
+            skip_sentinel_shield: None,
+            inside_crystal: None,
+        });
+
+        let mut impacts: Vec<Vec2> = Vec::new();
+        let mut siphon_units: f32 = 0.0;
+        let mut total_segments_emitted: usize = 0;
+        let player_origin = self.player.pos;
+
+        while let Some(ray) = ray_queue.pop_front() {
+            if total_segments_emitted >= MAX_RAY_SEGMENTS_PER_FIRE {
+                break;
+            }
+            let cap_half = ray.thickness * 0.5;
+            let heavy_shot = ray.damage >= 90.0;
+            let mut hit_enemies: Vec<usize> = Vec::new();
+            let mut hit_boss_body = false;
+            let mut hit_hydra_lobes = [false; 3];
+            let mut cur_pos = ray.pos;
+            let mut cur_dir = ray.dir;
+
+            for step_idx in 0..ray.steps.len() {
+                if total_segments_emitted >= MAX_RAY_SEGMENTS_PER_FIRE {
+                    break;
                 }
-                if e.prism_mark_timer > 0.0 {
-                    dmg *= 1.35;
+                let (turn_cos, turn_sin, seg_len) = ray.steps[step_idx];
+                cur_dir = Vec2::new(
+                    cur_dir.x * turn_cos - cur_dir.y * turn_sin,
+                    cur_dir.x * turn_sin + cur_dir.y * turn_cos,
+                )
+                .normalize_or_zero();
+                if cur_dir.length_squared() < 1e-6 || seg_len < 1e-4 {
+                    continue;
                 }
-                // Reflector: frontal mirror shield deflects auto-beams coming straight from the front!
-                if e.kind == EnemyKind::Reflector && e.shield_broken_timer <= 0.0 {
-                    let shield_fwd = e.charge_dir.normalize_or_zero();
-                    // Beam travels along beam_dir; incoming hits front when (-beam_dir) aligns with shield_fwd.
-                    if shield_fwd.length_squared() > 0.1 && (-beam_dir).dot(shield_fwd) > 0.42 {
-                        dmg *= 0.22;
-                        if reflected_rays.len() < 4 {
-                            let refl = beam_dir - 2.0 * beam_dir.dot(shield_fwd) * shield_fwd;
-                            reflected_rays.push((e.pos, refl.normalize_or_zero()));
+
+                let rem_polyline_len: f32 = ray.steps[step_idx..].iter().map(|s| s.2).sum();
+                let next_pos_full = tangent_endpoint_on_globe(cur_pos, cur_dir * seg_len);
+
+                // Broadphase query along full segment, then narrow to earliest optical hit.
+                let a_local = nearest_globe_delta(player_origin, cur_pos);
+                let b_local = nearest_globe_delta(player_origin, next_pos_full);
+                let mut candidates: Vec<usize> = Vec::new();
+                self.spatial.query_segment(a_local, b_local, cap_half, |idx| {
+                    if idx < self.enemies.len() {
+                        candidates.push(idx);
+                    }
+                });
+
+                let mut opt_hit: Option<OpticalHit> = None;
+
+                // 1. Check Crystal prism facets (entry or internal exit).
+                let crystal_range: Vec<usize> = if let Some(ci) = ray.inside_crystal {
+                    if ci < self.crystals.len() {
+                        vec![ci]
+                    } else {
+                        Vec::new()
+                    }
+                } else {
+                    (0..self.crystals.len()).collect()
+                };
+                for c_idx in crystal_range {
+                    let c = &self.crystals[c_idx];
+                    let o_c = nearest_globe_delta(c.pos, cur_pos);
+                    let d_c = parallel_transport_2d(cur_pos, c.pos, cur_dir).normalize_or_zero();
+                    if d_c.length_squared() < 1e-6 {
+                        continue;
+                    }
+                    if let Some(hex_hit) = ray_hex_first_hit(
+                        o_c,
+                        d_c,
+                        seg_len,
+                        c.radius,
+                        c.angle,
+                        ray.inside_crystal == Some(c_idx),
+                    ) {
+                        if opt_hit.as_ref().is_none_or(|best| hex_hit.s < best.s()) {
+                            let hit_pos = tangent_endpoint_on_globe(c.pos, hex_hit.hit_local);
+                            opt_hit = Some(OpticalHit::Crystal {
+                                s: hex_hit.s,
+                                crystal_idx: c_idx,
+                                c_pos: c.pos,
+                                hit_local: hex_hit.hit_local,
+                                outward_normal: hex_hit.outward_normal,
+                                d_c,
+                                entering: hex_hit.entering,
+                                hit_pos,
+                            });
                         }
                     }
                 }
-                e.hp -= dmg;
-                let epos = e.pos;
-                // Frost: slow enemies on hit.
-                if frost > 0 {
-                    e.slow_timer = FROST_SLOW_DURATION * frost as f32;
+
+                // 2. Check Reflector frontal mirror shields (outside crystals).
+                if ray.inside_crystal.is_none() {
+                    for &idx in &candidates {
+                        if Some(idx) == ray.skip_enemy || hit_enemies.contains(&idx) {
+                            continue;
+                        }
+                        let e = &self.enemies[idx];
+                        if e.hp <= 0.0
+                            || e.kind != EnemyKind::Reflector
+                            || e.shield_broken_timer > 0.0
+                        {
+                            continue;
+                        }
+                        let fwd = e.charge_dir.normalize_or_zero();
+                        if fwd.length_squared() <= 0.1 {
+                            continue;
+                        }
+                        let o_e = nearest_globe_delta(e.pos, cur_pos);
+                        let d_e = parallel_transport_2d(cur_pos, e.pos, cur_dir).normalize_or_zero();
+                        if d_e.length_squared() < 1e-6 {
+                            continue;
+                        }
+                        if let Some((s, hit_local, normal)) = ray_circle_first_hit(
+                            o_e,
+                            d_e,
+                            seg_len,
+                            Vec2::ZERO,
+                            e.radius + cap_half,
+                        ) {
+                            if normal.dot(fwd) > 0.42
+                                && d_e.dot(normal) < 0.0
+                                && opt_hit.as_ref().is_none_or(|best| s < best.s())
+                            {
+                                let hit_pos = tangent_endpoint_on_globe(e.pos, hit_local);
+                                let d_refl_e =
+                                    (d_e - 2.0 * d_e.dot(normal) * normal).normalize_or_zero();
+                                let refl_dir =
+                                    parallel_transport_2d(e.pos, hit_pos, d_refl_e)
+                                        .normalize_or_zero();
+                                opt_hit = Some(OpticalHit::ReflectorShield {
+                                    s,
+                                    enemy_idx: idx,
+                                    hit_pos,
+                                    refl_dir,
+                                });
+                            }
+                        }
+                    }
+
+                    // 3. Check Sentinel shield satellites.
+                    if let Some((s, shield_idx, hit_pos, refl_dir)) = self.sentinel_ray_shield_hit(
+                        cur_pos,
+                        cur_dir,
+                        seg_len,
+                        cap_half,
+                        ray.skip_sentinel_shield,
+                    ) {
+                        if opt_hit.as_ref().is_none_or(|best| s < best.s()) {
+                            opt_hit = Some(OpticalHit::SentinelShield {
+                                s,
+                                shield_idx,
+                                hit_pos,
+                                refl_dir,
+                            });
+                        }
+                    }
                 }
-                self.total_damage_dealt += dmg;
-                hit_count += 1;
-                self.hit_flash_positions.push(epos);
-                let pkind = if is_blizzard_crit || is_optical_crit || heavy_shot {
-                    POPUP_CRIT
-                } else {
-                    POPUP_NORMAL
+
+                let effective_end = opt_hit.as_ref().map_or(next_pos_full, |h| match *h {
+                    OpticalHit::ReflectorShield { hit_pos, .. }
+                    | OpticalHit::SentinelShield { hit_pos, .. }
+                    | OpticalHit::Crystal { hit_pos, .. } => hit_pos,
+                });
+                let truncated_s = opt_hit.as_ref().map(|h| h.s());
+                let shield_enemy_idx = match opt_hit {
+                    Some(OpticalHit::ReflectorShield { enemy_idx, .. }) => Some(enemy_idx),
+                    _ => None,
                 };
-                self.push_popup(epos, dmg, pkind);
-                if diffract > 0 {
-                    impacts.push(epos);
+
+                // Enemy damage pass along truncated [cur_pos -> effective_end].
+                for &idx in &candidates {
+                    if Some(idx) == ray.skip_enemy
+                        || Some(idx) == shield_enemy_idx
+                        || hit_enemies.contains(&idx)
+                    {
+                        continue;
+                    }
+                    let e = &mut self.enemies[idx];
+                    if e.hp <= 0.0 {
+                        continue;
+                    }
+                    if capsule_circle_intersect_globe(
+                        cur_pos,
+                        effective_end,
+                        cap_half,
+                        e.pos,
+                        e.radius,
+                    ) {
+                        if let Some(s_max) = truncated_s {
+                            if nearest_globe_delta(cur_pos, e.pos).dot(cur_dir) > s_max + 1e-2 {
+                                continue;
+                            }
+                        }
+                        let is_blizzard_crit = blizzard && e.slow_timer > 0.0;
+                        let is_optical_crit = crit_chance > 0.0 && self.rng.unit() < crit_chance;
+                        let mut dmg = ray.damage * global_dmg;
+                        if is_blizzard_crit {
+                            dmg *= 1.4;
+                        }
+                        if is_optical_crit {
+                            dmg *= 1.85;
+                        }
+                        if e.prism_mark_timer > 0.0 {
+                            dmg *= 1.35;
+                        }
+                        e.hp -= dmg;
+                        let epos = e.pos;
+                        if frost > 0 {
+                            e.slow_timer = e.slow_timer.max(FROST_SLOW_DURATION * frost as f32);
+                        }
+                        self.total_damage_dealt += dmg;
+                        siphon_units += ray.energy_frac;
+                        self.hit_flash_positions.push(epos);
+                        let pkind = if is_blizzard_crit || is_optical_crit || heavy_shot {
+                            POPUP_CRIT
+                        } else {
+                            POPUP_NORMAL
+                        };
+                        self.push_popup(epos, dmg, pkind);
+                        if ray.allow_diffract && diffract > 0 {
+                            impacts.push(epos);
+                        }
+                        hit_enemies.push(idx);
+                    }
                 }
-            }
-        }
-        for (rpos, rdir) in reflected_rays {
-            self.beams.push(Beam {
-                start: rpos,
-                end: tangent_endpoint_on_globe(rpos, rdir * 52.0),
-                life: 0.0,
-                max_life: 0.10,
-                thickness: 2.2,
-                color: [0.85, 0.96, 1.0],
-                is_echo: true,
-            });
-        }
-        let boss_beam_dmg = req.damage * global_dmg;
-        if let Some((impact, shield_broken)) =
-            self.damage_boss_with_beam(start, end, req.thickness * 0.5, boss_beam_dmg)
-        {
-            self.total_damage_dealt += boss_beam_dmg;
-            self.push_popup(impact, boss_beam_dmg, POPUP_CRIT);
-            hit_count += 1;
-            if diffract > 0 {
-                impacts.push(impact);
-            }
-            if shield_broken {
-                self.fire_shield_break_burst(impact);
+
+                // Resolve optical boundary interaction & boss damage.
+                let mut hit_sentinel_shield = false;
+                if let Some(hit) = opt_hit {
+                    match hit {
+                        OpticalHit::ReflectorShield {
+                            s,
+                            enemy_idx,
+                            hit_pos,
+                            refl_dir,
+                        } => {
+                            hit_enemies.push(enemy_idx);
+                            let e = &mut self.enemies[enemy_idx];
+                            let is_blizzard_crit = blizzard && e.slow_timer > 0.0;
+                            let is_optical_crit =
+                                crit_chance > 0.0 && self.rng.unit() < crit_chance;
+                            let mut dmg = ray.damage * global_dmg * 0.22;
+                            if is_blizzard_crit {
+                                dmg *= 1.4;
+                            }
+                            if is_optical_crit {
+                                dmg *= 1.85;
+                            }
+                            if e.prism_mark_timer > 0.0 {
+                                dmg *= 1.35;
+                            }
+                            e.hp -= dmg;
+                            let epos = e.pos;
+                            if frost > 0 {
+                                e.slow_timer = e.slow_timer.max(FROST_SLOW_DURATION * frost as f32);
+                            }
+                            self.total_damage_dealt += dmg;
+                            siphon_units += ray.energy_frac * 0.22;
+                            self.hit_flash_positions.push(epos);
+                            self.push_popup(hit_pos, dmg, POPUP_NORMAL);
+                            if ray.allow_diffract && diffract > 0 {
+                                impacts.push(hit_pos);
+                            }
+
+                            let refl_dmg = ray.damage * 0.78;
+                            if ray.depth < MAX_OPTICAL_DEPTH
+                                && refl_dmg >= 0.5
+                                && refl_dir.length_squared() > 1e-6
+                            {
+                                let refl_reach = (rem_polyline_len - s).max(180.0);
+                                ray_queue.push_back(PendingRay {
+                                    pos: hit_pos,
+                                    dir: refl_dir,
+                                    steps: vec![(1.0, 0.0, refl_reach)],
+                                    thickness: (ray.thickness * 0.85).max(1.5),
+                                    damage: refl_dmg,
+                                    color: [0.85, 0.96, 1.0],
+                                    band: ray.band,
+                                    is_echo: ray.is_echo,
+                                    depth: ray.depth + 1,
+                                    energy_frac: ray.energy_frac * 0.78,
+                                    allow_diffract: ray.allow_diffract,
+                                    skip_enemy: Some(enemy_idx),
+                                    skip_sentinel_shield: None,
+                                    inside_crystal: None,
+                                });
+                            }
+                        }
+                        OpticalHit::SentinelShield {
+                            s,
+                            shield_idx,
+                            hit_pos,
+                            refl_dir,
+                        } => {
+                            hit_sentinel_shield = true;
+                            let shield_dmg = ray.damage * global_dmg;
+                            if let Some((shield_pos, shield_broken)) =
+                                self.damage_sentinel_shield(shield_idx, shield_dmg)
+                            {
+                                self.total_damage_dealt += shield_dmg;
+                                self.push_popup(hit_pos, shield_dmg, POPUP_CRIT);
+                                siphon_units += ray.energy_frac;
+                                if ray.allow_diffract && diffract > 0 {
+                                    impacts.push(hit_pos);
+                                }
+                                if shield_broken {
+                                    self.fire_shield_break_burst(shield_pos);
+                                }
+                            }
+                            let refl_dmg = ray.damage * 0.65;
+                            if ray.depth < MAX_OPTICAL_DEPTH
+                                && refl_dmg >= 0.5
+                                && refl_dir.length_squared() > 1e-6
+                            {
+                                let refl_reach = (rem_polyline_len - s).max(180.0);
+                                ray_queue.push_back(PendingRay {
+                                    pos: hit_pos,
+                                    dir: refl_dir,
+                                    steps: vec![(1.0, 0.0, refl_reach)],
+                                    thickness: (ray.thickness * 0.85).max(1.5),
+                                    damage: refl_dmg,
+                                    color: [0.68, 0.95, 1.0],
+                                    band: ray.band,
+                                    is_echo: ray.is_echo,
+                                    depth: ray.depth + 1,
+                                    energy_frac: ray.energy_frac * 0.65,
+                                    allow_diffract: ray.allow_diffract,
+                                    skip_enemy: None,
+                                    skip_sentinel_shield: Some(shield_idx),
+                                    inside_crystal: None,
+                                });
+                            }
+                        }
+                        OpticalHit::Crystal {
+                            s,
+                            crystal_idx,
+                            c_pos,
+                            hit_local,
+                            outward_normal,
+                            d_c,
+                            entering,
+                            hit_pos: _,
+                        } => {
+                            let rem_after = (rem_polyline_len - s).max(0.0);
+                            if rem_after > 1.0 && ray.depth < MAX_OPTICAL_DEPTH {
+                                let c = &self.crystals[crystal_idx];
+                                let c_ior = c.ior.max(1.01);
+                                let c_disp = c.dispersion.max(0.0);
+                                let outside_pos = tangent_endpoint_on_globe(
+                                    c_pos,
+                                    hit_local + outward_normal * 0.06,
+                                );
+                                let inside_pos =
+                                    tangent_endpoint_on_globe(c_pos, hit_local * 0.996);
+
+                                if entering {
+                                    let n2_center = cauchy_ior(c_ior, c_disp, ray.band);
+                                    let opt_center =
+                                        snell_fresnel(d_c, outward_normal, 1.0, n2_center);
+                                    let fresnel_dmg = ray.damage * opt_center.fresnel_r;
+                                    if fresnel_dmg >= 0.5
+                                        && opt_center.reflect_dir.length_squared() > 1e-6
+                                    {
+                                        let refl_dir = parallel_transport_2d(
+                                            c_pos,
+                                            outside_pos,
+                                            opt_center.reflect_dir,
+                                        )
+                                        .normalize_or_zero();
+                                        ray_queue.push_back(PendingRay {
+                                            pos: outside_pos,
+                                            dir: refl_dir,
+                                            steps: vec![(1.0, 0.0, rem_after)],
+                                            thickness: (ray.thickness
+                                                * (0.45 + 0.55 * opt_center.fresnel_r.sqrt()))
+                                            .max(1.0),
+                                            damage: fresnel_dmg,
+                                            color: ray.color,
+                                            band: ray.band,
+                                            is_echo: ray.is_echo,
+                                            depth: ray.depth + 1,
+                                            energy_frac: ray.energy_frac * opt_center.fresnel_r,
+                                            allow_diffract: ray.allow_diffract
+                                                && opt_center.fresnel_r >= 0.25,
+                                            skip_enemy: None,
+                                            skip_sentinel_shield: None,
+                                            inside_crystal: None,
+                                        });
+                                    }
+
+                                    let should_disperse =
+                                        ray.band == SpectralBand::Broadband && c_disp > 0.0;
+                                    if should_disperse {
+                                        for &(band, col) in &[
+                                            (SpectralBand::Red, [1.0, 0.30, 0.25]),
+                                            (SpectralBand::Green, [0.30, 1.0, 0.45]),
+                                            (SpectralBand::Blue, [0.35, 0.60, 1.0]),
+                                        ] {
+                                            let n2 = cauchy_ior(c_ior, c_disp, band);
+                                            let opt = snell_fresnel(d_c, outward_normal, 1.0, n2);
+                                            if let Some(refr_c) = opt.refract_dir {
+                                                let trans_frac = (1.0 - opt.fresnel_r) / 3.0;
+                                                let child_dmg = ray.damage * trans_frac;
+                                                if child_dmg >= 0.25 {
+                                                    let refr_dir = parallel_transport_2d(
+                                                        c_pos,
+                                                        inside_pos,
+                                                        refr_c,
+                                                    )
+                                                    .normalize_or_zero();
+                                                    ray_queue.push_back(PendingRay {
+                                                        pos: inside_pos,
+                                                        dir: refr_dir,
+                                                        steps: vec![(1.0, 0.0, rem_after)],
+                                                        thickness: (ray.thickness * 0.72).max(1.2),
+                                                        damage: child_dmg,
+                                                        color: col,
+                                                        band,
+                                                        is_echo: ray.is_echo,
+                                                        depth: ray.depth + 1,
+                                                        energy_frac: ray.energy_frac * trans_frac,
+                                                        allow_diffract: ray.allow_diffract
+                                                            && band == SpectralBand::Green,
+                                                        skip_enemy: None,
+                                                        skip_sentinel_shield: None,
+                                                        inside_crystal: Some(crystal_idx),
+                                                    });
+                                                }
+                                            }
+                                        }
+                                    } else if let Some(refr_c) = opt_center.refract_dir {
+                                        let trans_frac = 1.0 - opt_center.fresnel_r;
+                                        let child_dmg = ray.damage * trans_frac;
+                                        if child_dmg >= 0.25 {
+                                            let refr_dir = parallel_transport_2d(
+                                                c_pos,
+                                                inside_pos,
+                                                refr_c,
+                                            )
+                                            .normalize_or_zero();
+                                            ray_queue.push_back(PendingRay {
+                                                pos: inside_pos,
+                                                dir: refr_dir,
+                                                steps: vec![(1.0, 0.0, rem_after)],
+                                                thickness: (ray.thickness * 0.95).max(1.2),
+                                                damage: child_dmg,
+                                                color: ray.color,
+                                                band: ray.band,
+                                                is_echo: ray.is_echo,
+                                                depth: ray.depth + 1,
+                                                energy_frac: ray.energy_frac * trans_frac,
+                                                allow_diffract: ray.allow_diffract,
+                                                skip_enemy: None,
+                                                skip_sentinel_shield: None,
+                                                inside_crystal: Some(crystal_idx),
+                                            });
+                                        }
+                                    }
+                                } else {
+                                    // Exiting crystal: n1 = n(λ) -> n2 = 1.0.
+                                    let n1 = cauchy_ior(c_ior, c_disp, ray.band);
+                                    let n_inc = -outward_normal;
+                                    let opt = snell_fresnel(d_c, n_inc, n1, 1.0);
+                                    let is_tir = opt.refract_dir.is_none();
+
+                                    if is_tir || (opt.fresnel_r >= 0.06 && ray.damage * opt.fresnel_r >= 0.5)
+                                    {
+                                        let refl_frac = if is_tir { 1.0 } else { opt.fresnel_r };
+                                        let refl_dir = parallel_transport_2d(
+                                            c_pos,
+                                            inside_pos,
+                                            opt.reflect_dir,
+                                        )
+                                        .normalize_or_zero();
+                                        ray_queue.push_back(PendingRay {
+                                            pos: inside_pos,
+                                            dir: refl_dir,
+                                            steps: vec![(1.0, 0.0, rem_after)],
+                                            thickness: (ray.thickness
+                                                * if is_tir { 1.0 } else { 0.65 })
+                                            .max(1.0),
+                                            damage: ray.damage * refl_frac,
+                                            color: ray.color,
+                                            band: ray.band,
+                                            is_echo: ray.is_echo,
+                                            depth: ray.depth + 1,
+                                            energy_frac: ray.energy_frac * refl_frac,
+                                            allow_diffract: ray.allow_diffract && refl_frac >= 0.25,
+                                            skip_enemy: None,
+                                            skip_sentinel_shield: None,
+                                            inside_crystal: Some(crystal_idx),
+                                        });
+                                    }
+
+                                    if let Some(refr_c) = opt.refract_dir {
+                                        let trans_frac = 1.0 - opt.fresnel_r;
+                                        let child_dmg = ray.damage * trans_frac;
+                                        if child_dmg >= 0.25 {
+                                            let exit_dir = parallel_transport_2d(
+                                                c_pos,
+                                                outside_pos,
+                                                refr_c,
+                                            )
+                                            .normalize_or_zero();
+                                            ray_queue.push_back(PendingRay {
+                                                pos: outside_pos,
+                                                dir: exit_dir,
+                                                steps: vec![(1.0, 0.0, rem_after)],
+                                                thickness: ray.thickness,
+                                                damage: child_dmg,
+                                                color: ray.color,
+                                                band: ray.band,
+                                                is_echo: ray.is_echo,
+                                                depth: ray.depth + 1,
+                                                energy_frac: ray.energy_frac * trans_frac,
+                                                allow_diffract: ray.allow_diffract,
+                                                skip_enemy: None,
+                                                skip_sentinel_shield: None,
+                                                inside_crystal: None,
+                                            });
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if !hit_sentinel_shield {
+                    let boss_beam_dmg = ray.damage * global_dmg;
+                    if let Some((impact, shield_broken)) = self.damage_boss_with_beam_dedup(
+                        cur_pos,
+                        effective_end,
+                        cap_half,
+                        boss_beam_dmg,
+                        &mut hit_boss_body,
+                        &mut hit_hydra_lobes,
+                        ray.skip_sentinel_shield,
+                    ) {
+                        self.total_damage_dealt += boss_beam_dmg;
+                        self.push_popup(impact, boss_beam_dmg, POPUP_CRIT);
+                        siphon_units += ray.energy_frac;
+                        if ray.allow_diffract && diffract > 0 {
+                            impacts.push(impact);
+                        }
+                        if shield_broken {
+                            self.fire_shield_break_burst(impact);
+                        }
+                    }
+                }
+
+                if globe_distance(cur_pos, effective_end) > 0.25 {
+                    self.beams.push(Beam {
+                        start: cur_pos,
+                        end: effective_end,
+                        life: 0.0,
+                        max_life: BEAM_LIFETIME,
+                        thickness: ray.thickness,
+                        color: ray.color,
+                        is_echo: ray.is_echo,
+                    });
+                    total_segments_emitted += 1;
+                }
+
+                if truncated_s.is_some() {
+                    break;
+                }
+
+                cur_dir = parallel_transport_2d(cur_pos, effective_end, cur_dir).normalize_or_zero();
+                cur_pos = effective_end;
+                if cur_dir.length_squared() < 1e-6 {
+                    break;
+                }
             }
         }
 
         // Siphon: heal player per hit (capped per salvo to prevent god-mode).
-        if siphon > 0 && hit_count > 0 {
-            let heal = (SIPHON_HEAL_PER_HIT * siphon as f32 * hit_count as f32)
+        if siphon > 0 && siphon_units > 0.0 {
+            let heal = (SIPHON_HEAL_PER_HIT * siphon as f32 * siphon_units)
                 .min(SIPHON_MAX_HEAL_PER_SALVO);
             let before = self.player.hp;
             self.player.hp = (self.player.hp + heal).min(self.player.max_hp);
@@ -418,17 +1022,6 @@ impl Game {
                 self.push_popup(self.player.pos, actual, POPUP_HEAL);
             }
         }
-
-        // Primary visual.
-        self.beams.push(Beam {
-            start,
-            end,
-            life: 0.0,
-            max_life: BEAM_LIFETIME,
-            thickness: req.thickness,
-            color: req.color,
-            is_echo,
-        });
 
         // Diffract: each impact spawns L radial sub-beams (damage + visual).
         // Synergy: SUPERNOVA (Mirror+Diffract 3+) — 2x burst reach and thickness.
@@ -474,13 +1067,15 @@ impl Game {
                     });
                 for idx in sub_candidates {
                     let e = &mut self.enemies[idx];
-                    if capsule_circle_intersect_globe(
-                        impact,
-                        end,
-                        diffract_thick * 0.5,
-                        e.pos,
-                        e.radius,
-                    ) {
+                    if e.hp > 0.0
+                        && capsule_circle_intersect_globe(
+                            impact,
+                            end,
+                            diffract_thick * 0.5,
+                            e.pos,
+                            e.radius,
+                        )
+                    {
                         e.hp -= DIFFRACT_MINI_DAMAGE;
                         self.total_damage_dealt += DIFFRACT_MINI_DAMAGE;
                     }
@@ -638,6 +1233,7 @@ impl Game {
                     shield_broken_timer: 0.0,
                 });
             }
+            self.mark_spatial_dirty();
         }
 
         // Subtle screen shake on kills.
@@ -674,13 +1270,15 @@ impl Game {
                 let dir = Vec2::new(a.cos(), a.sin());
                 let end = tangent_endpoint_on_globe(origin, dir * CASCADE_REACH);
                 for e in &mut self.enemies {
-                    if capsule_circle_intersect_globe(
-                        origin,
-                        end,
-                        CASCADE_THICKNESS * 0.5,
-                        e.pos,
-                        e.radius,
-                    ) {
+                    if e.hp > 0.0
+                        && capsule_circle_intersect_globe(
+                            origin,
+                            end,
+                            CASCADE_THICKNESS * 0.5,
+                            e.pos,
+                            e.radius,
+                        )
+                    {
                         e.hp -= CASCADE_DAMAGE;
                     }
                 }
@@ -735,13 +1333,15 @@ impl Game {
             let dir = Vec2::new(a.cos(), a.sin());
             let end = tangent_endpoint_on_globe(origin, dir * WHITEOUT_STARBURST_REACH);
             for e in &mut self.enemies {
-                if capsule_circle_intersect_globe(
-                    origin,
-                    end,
-                    WHITEOUT_STARBURST_THICKNESS * 0.5,
-                    e.pos,
-                    e.radius,
-                ) {
+                if e.hp > 0.0
+                    && capsule_circle_intersect_globe(
+                        origin,
+                        end,
+                        WHITEOUT_STARBURST_THICKNESS * 0.5,
+                        e.pos,
+                        e.radius,
+                    )
+                {
                     e.hp -= WHITEOUT_STARBURST_DAMAGE;
                     e.slow_timer = e.slow_timer.max(FROST_SLOW_DURATION * 2.0);
                 }
@@ -776,13 +1376,15 @@ impl Game {
                 _ => [1.0, 0.95, 0.45],
             };
             for e in &mut self.enemies {
-                if capsule_circle_intersect_globe(
-                    origin,
-                    end,
-                    KALEIDOSCOPE_THICKNESS * 0.5,
-                    e.pos,
-                    e.radius,
-                ) {
+                if e.hp > 0.0
+                    && capsule_circle_intersect_globe(
+                        origin,
+                        end,
+                        KALEIDOSCOPE_THICKNESS * 0.5,
+                        e.pos,
+                        e.radius,
+                    )
+                {
                     e.hp -= KALEIDOSCOPE_DAMAGE;
                 }
             }
@@ -845,14 +1447,16 @@ impl Game {
             }
             // Solar Crown: barrier absorption flares all halo orbitals.
             if self.inventory.has_evolution(EvolutionKind::SolarCrown) && !self.halos.is_empty() {
+                let surge_tier_f = self.surge_tier() as f32;
+                let event_horizon = self
+                    .inventory
+                    .has_synergy(ShardKind::Halo, ShardKind::Momentum);
+                let halo_radius_mult =
+                    (if event_horizon { 0.72 } else { 1.0 }) * (1.0 + surge_tier_f * 0.06);
                 let halo_positions: Vec<Vec2> = self
                     .halos
                     .iter()
-                    .map(|h| {
-                        let mut p = self.player.pos;
-                        move_on_globe(&mut p, Vec2::new(h.angle.cos(), h.angle.sin()) * h.radius);
-                        p
-                    })
+                    .map(|h| self.halo_world_pos(h, halo_radius_mult))
                     .collect();
                 for hpos in halo_positions {
                     for _ in 0..SOLAR_CROWN_FLARE_PARTICLES {
@@ -914,13 +1518,15 @@ impl Game {
             let end = tangent_endpoint_on_globe(start, dir * THORNS_BEAM_REACH);
 
             for e in &mut self.enemies {
-                if capsule_circle_intersect_globe(
-                    start,
-                    end,
-                    THORNS_BEAM_THICKNESS * 0.5,
-                    e.pos,
-                    e.radius,
-                ) {
+                if e.hp > 0.0
+                    && capsule_circle_intersect_globe(
+                        start,
+                        end,
+                        THORNS_BEAM_THICKNESS * 0.5,
+                        e.pos,
+                        e.radius,
+                    )
+                {
                     e.hp -= THORNS_BEAM_DAMAGE;
                     if siphon_heal > 0.0
                         && globe_distance(e.pos, self.player.pos) < BLOOD_PACT_RANGE

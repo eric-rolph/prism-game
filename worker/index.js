@@ -26,13 +26,25 @@ const JSON_HEADERS = {
   'access-control-allow-headers': 'content-type',
 };
 
+const MAX_BODY_BYTES = 8192;
+const MAX_HUMAN_GHOSTS = 72;
+const HALL_OF_FAME_SLOTS = 24;
+const RECENT_GHOST_SLOTS = MAX_HUMAN_GHOSTS - HALL_OF_FAME_SLOTS;
+const MAX_GHOSTS_PER_IP = 6;
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMITS = {
+  getGhosts: 60,
+  postGhost: 6,
+  postDuel: 20,
+};
+
 function sanitizeCallsign(raw) {
   const cleaned = String(raw ?? '')
     .toUpperCase()
     .replace(/[^A-Z0-9\-_ ]/g, '')
     .trim()
     .slice(0, 14);
-  return cleaned.length >= 2 ? cleaned : 'DRIFTER';
+  return cleaned.length >= 2 ? cleaned : '';
 }
 
 function clampInt(v, min, max, fallback) {
@@ -41,12 +53,138 @@ function clampInt(v, min, max, fallback) {
   return Math.max(min, Math.min(max, Math.round(n)));
 }
 
+function requireIntInRange(value, min, max, field) {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
+    return { ok: false, error: `invalid ${field}: must be an integer between ${min} and ${max}` };
+  }
+  return { ok: true, value };
+}
+
+function getClientIp(request) {
+  const cfIp = request.headers.get('cf-connecting-ip');
+  if (cfIp && cfIp.trim()) return cfIp.trim();
+  const xff = request.headers.get('x-forwarded-for');
+  if (xff) {
+    const first = xff.split(',')[0]?.trim();
+    if (first) return first;
+  }
+  return 'unknown';
+}
+
+async function readJsonBody(request) {
+  const contentLen = Number(request.headers.get('content-length'));
+  if (Number.isFinite(contentLen) && contentLen > MAX_BODY_BYTES) {
+    return { ok: false, status: 413, error: 'payload too large' };
+  }
+  let text;
+  try {
+    text = await request.text();
+  } catch {
+    return { ok: false, status: 400, error: 'invalid body' };
+  }
+  if (text.length > MAX_BODY_BYTES) {
+    return { ok: false, status: 413, error: 'payload too large' };
+  }
+  let body;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return { ok: false, status: 400, error: 'invalid json' };
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { ok: false, status: 400, error: 'json body must be an object' };
+  }
+  return { ok: true, body };
+}
+
+function validateGhostPayload(body) {
+  if (typeof body.callsign !== 'string') {
+    return { ok: false, error: 'invalid callsign: must be a string' };
+  }
+  const callsign = sanitizeCallsign(body.callsign);
+  if (callsign.length < 2) {
+    return { ok: false, error: 'invalid callsign: must contain at least 2 alphanumeric characters' };
+  }
+
+  const core = requireIntInRange(body.core, 0, 3, 'core');
+  if (!core.ok) return core;
+  const style = requireIntInRange(body.style, 0, 2, 'style');
+  if (!style.ok) return style;
+  const peakRank = requireIntInRange(body.peakRank, 1, 999, 'peakRank');
+  if (!peakRank.ok) return peakRank;
+  const aimTier = requireIntInRange(body.aimTier, 1, 10, 'aimTier');
+  if (!aimTier.ok) return aimTier;
+  const aimCombo = requireIntInRange(body.aimCombo, 0, 999, 'aimCombo');
+  if (!aimCombo.ok) return aimCombo;
+  const score = requireIntInRange(body.score, 0, 99_999_999, 'score');
+  if (!score.ok) return score;
+  const wave = requireIntInRange(body.wave, 0, 999, 'wave');
+  if (!wave.ok) return wave;
+
+  let hue = 0.91;
+  if (body.hue !== undefined) {
+    if (typeof body.hue !== 'number' || !Number.isFinite(body.hue)) {
+      return { ok: false, error: 'invalid hue: must be a finite number' };
+    }
+    hue = ((body.hue % 1) + 1) % 1;
+  }
+
+  let topShard = 'PRISM CORE';
+  if (body.topShard !== undefined) {
+    if (typeof body.topShard !== 'string') {
+      return { ok: false, error: 'invalid topShard: must be a string' };
+    }
+    topShard = body.topShard
+      .toUpperCase()
+      .replace(/[^A-Z0-9 \-]/g, '')
+      .trim()
+      .slice(0, 18) || 'PRISM CORE';
+  }
+
+  return {
+    ok: true,
+    value: {
+      callsign,
+      core: core.value,
+      style: style.value,
+      peakRank: peakRank.value,
+      aimTier: aimTier.value,
+      aimCombo: aimCombo.value,
+      score: score.value,
+      wave: wave.value,
+      hue,
+      topShard,
+    },
+  };
+}
+
 export class GhostRoster {
   constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
     this.sql = ctx.storage.sql;
     this.initialized = false;
+    this.rateBuckets = new Map();
+  }
+
+  checkRateLimit(bucket, ip, limit, windowMs = RATE_LIMIT_WINDOW_MS, now = Date.now()) {
+    if (this.rateBuckets.size > 2000) {
+      for (const [k, entry] of this.rateBuckets) {
+        if (entry.resetAt <= now) this.rateBuckets.delete(k);
+      }
+    }
+    const key = `${bucket}:${ip}`;
+    let entry = this.rateBuckets.get(key);
+    if (!entry || entry.resetAt <= now) {
+      entry = { count: 0, resetAt: now + windowMs };
+      this.rateBuckets.set(key, entry);
+    }
+    entry.count += 1;
+    if (entry.count > limit) {
+      const retryAfter = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+      return { allowed: false, retryAfter };
+    }
+    return { allowed: true, retryAfter: 0 };
   }
 
   ensureSchema() {
@@ -65,6 +203,7 @@ export class GhostRoster {
         hue REAL NOT NULL,
         top_shard TEXT NOT NULL,
         is_seeded INTEGER NOT NULL DEFAULT 0,
+        client_ip TEXT NOT NULL DEFAULT '',
         created_at INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS stats (
@@ -72,6 +211,9 @@ export class GhostRoster {
         val INTEGER NOT NULL
       );
     `);
+    try {
+      this.sql.exec(`ALTER TABLE ghosts ADD COLUMN client_ip TEXT NOT NULL DEFAULT ''`);
+    } catch {}
 
     const countRow = this.sql.exec('SELECT COUNT(*) AS c FROM ghosts').one();
     if (!countRow || Number(countRow.c) === 0) {
@@ -79,8 +221,8 @@ export class GhostRoster {
       for (let i = 0; i < SEEDED_ACES.length; i++) {
         const g = SEEDED_ACES[i];
         this.sql.exec(
-          `INSERT OR IGNORE INTO ghosts (id, callsign, core, style, peak_rank, aim_tier, aim_combo, score, wave, hue, top_shard, is_seeded, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT OR IGNORE INTO ghosts (id, callsign, core, style, peak_rank, aim_tier, aim_combo, score, wave, hue, top_shard, is_seeded, client_ip, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)`,
           g.id, g.callsign, g.core, g.style, g.peakRank, g.aimTier, g.aimCombo,
           g.score, g.wave, g.hue, g.topShard, g.isSeeded, now - (i + 1) * 60000,
         );
@@ -93,110 +235,192 @@ export class GhostRoster {
   async fetch(request) {
     this.ensureSchema();
     const url = new URL(request.url);
+    const ip = getClientIp(request);
 
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: JSON_HEADERS });
     }
 
-    if (request.method === 'GET' && url.pathname === '/api/ghosts') {
-      const limit = clampInt(url.searchParams.get('limit') ?? 24, 4, 48, 24);
-      // Prioritize real player ghosts first, then top aces so players fight live human profiles!
-      const rows = this.sql.exec(
-        `SELECT id, callsign, core, style, peak_rank, aim_tier, aim_combo, score, wave, hue, top_shard, is_seeded, created_at
-         FROM ghosts
-         ORDER BY is_seeded ASC, created_at DESC
-         LIMIT ?`,
-        limit,
-      ).toArray();
+    if (url.pathname === '/api/ghosts') {
+      if (request.method === 'GET') {
+        const rl = this.checkRateLimit('getGhosts', ip, RATE_LIMITS.getGhosts);
+        if (!rl.allowed) {
+          return new Response(JSON.stringify({ error: 'rate limited' }), {
+            status: 429,
+            headers: { ...JSON_HEADERS, 'retry-after': String(rl.retryAfter) },
+          });
+        }
 
-      const totalPlayersRow = this.sql.exec('SELECT COUNT(*) AS c FROM ghosts WHERE is_seeded = 0').toArray()[0];
-      const duelsRow = this.sql.exec(`SELECT val FROM stats WHERE key = 'duels_won'`).toArray()[0];
+        const limit = clampInt(url.searchParams.get('limit') ?? 24, 4, 48, 24);
+        // Prioritize real player ghosts first, then top aces so players fight live human profiles!
+        const rows = this.sql.exec(
+          `SELECT id, callsign, core, style, peak_rank, aim_tier, aim_combo, score, wave, hue, top_shard, is_seeded, created_at
+           FROM ghosts
+           ORDER BY is_seeded ASC, created_at DESC
+           LIMIT ?`,
+          limit,
+        ).toArray();
 
-      const ghosts = rows.map((r) => ({
-        id: String(r.id),
-        callsign: String(r.callsign),
-        core: Number(r.core),
-        style: Number(r.style),
-        peakRank: Number(r.peak_rank),
-        aimTier: Number(r.aim_tier),
-        aimCombo: Number(r.aim_combo),
-        score: Number(r.score),
-        wave: Number(r.wave),
-        hue: Number(r.hue),
-        topShard: String(r.top_shard),
-        isHuman: Number(r.is_seeded) === 0,
-        createdAt: Number(r.created_at),
-      }));
+        const totalPlayersRow = this.sql.exec('SELECT COUNT(*) AS c FROM ghosts WHERE is_seeded = 0').toArray()[0];
+        const duelsRow = this.sql.exec(`SELECT val FROM stats WHERE key = 'duels_won'`).toArray()[0];
 
-      return new Response(
-        JSON.stringify({
-          ghosts,
-          humanCount: Number(totalPlayersRow?.c ?? 0),
-          totalDuels: Number(duelsRow?.val ?? 0),
-        }),
-        { status: 200, headers: JSON_HEADERS },
-      );
-    }
+        const ghosts = rows.map((r) => ({
+          id: String(r.id),
+          callsign: String(r.callsign),
+          core: Number(r.core),
+          style: Number(r.style),
+          peakRank: Number(r.peak_rank),
+          aimTier: Number(r.aim_tier),
+          aimCombo: Number(r.aim_combo),
+          score: Number(r.score),
+          wave: Number(r.wave),
+          hue: Number(r.hue),
+          topShard: String(r.top_shard),
+          isHuman: Number(r.is_seeded) === 0,
+          createdAt: Number(r.created_at),
+        }));
 
-    if (request.method === 'POST' && url.pathname === '/api/ghosts') {
-      let body;
-      try {
-        body = await request.json();
-      } catch {
-        return new Response(JSON.stringify({ error: 'invalid json' }), { status: 400, headers: JSON_HEADERS });
+        return new Response(
+          JSON.stringify({
+            ghosts,
+            humanCount: Number(totalPlayersRow?.c ?? 0),
+            totalDuels: Number(duelsRow?.val ?? 0),
+          }),
+          { status: 200, headers: JSON_HEADERS },
+        );
       }
-      const callsign = sanitizeCallsign(body?.callsign);
-      const core = clampInt(body?.core, 0, 3, 0);
-      const style = clampInt(body?.style, 0, 2, core % 3);
-      const peakRank = clampInt(body?.peakRank, 1, 999, 1);
-      const aimTier = clampInt(body?.aimTier, 1, 10, 1);
-      const aimCombo = clampInt(body?.aimCombo, 0, 999, 0);
-      const score = clampInt(body?.score, 0, 99_999_999, 0);
-      const wave = clampInt(body?.wave, 0, 999, 0);
-      const hueNum = Number(body?.hue);
-      const hue = Number.isFinite(hueNum) ? ((hueNum % 1) + 1) % 1 : 0.91;
-      const topShard = String(body?.topShard ?? 'PRISM CORE')
-        .toUpperCase()
-        .replace(/[^A-Z0-9 \-]/g, '')
-        .slice(0, 18) || 'PRISM CORE';
 
-      const id = `plr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
-      const now = Date.now();
-      this.sql.exec(
-        `INSERT INTO ghosts (id, callsign, core, style, peak_rank, aim_tier, aim_combo, score, wave, hue, top_shard, is_seeded, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
-        id, callsign, core, style, peakRank, aimTier, aimCombo, score, wave, hue, topShard, now,
-      );
+      if (request.method === 'POST') {
+        const rl = this.checkRateLimit('postGhost', ip, RATE_LIMITS.postGhost);
+        if (!rl.allowed) {
+          return new Response(JSON.stringify({ error: 'rate limited' }), {
+            status: 429,
+            headers: { ...JSON_HEADERS, 'retry-after': String(rl.retryAfter) },
+          });
+        }
 
-      // Retain the newest 72 human runs (keeping all seeded aces intact as baseline).
-      this.sql.exec(`
-        DELETE FROM ghosts
-        WHERE is_seeded = 0
-          AND id NOT IN (
-            SELECT id FROM ghosts WHERE is_seeded = 0 ORDER BY created_at DESC LIMIT 72
-          )
-      `);
+        const parsed = await readJsonBody(request);
+        if (!parsed.ok) {
+          return new Response(JSON.stringify({ error: parsed.error }), {
+            status: parsed.status,
+            headers: JSON_HEADERS,
+          });
+        }
 
-      const totalPlayersRow = this.sql.exec('SELECT COUNT(*) AS c FROM ghosts WHERE is_seeded = 0').one();
-      return new Response(
-        JSON.stringify({
-          ok: true,
-          id,
-          callsign,
-          humanCount: Number(totalPlayersRow?.c ?? 0),
-        }),
-        { status: 201, headers: JSON_HEADERS },
-      );
+        const validated = validateGhostPayload(parsed.body);
+        if (!validated.ok) {
+          return new Response(JSON.stringify({ error: validated.error }), {
+            status: 400,
+            headers: JSON_HEADERS,
+          });
+        }
+
+        const g = validated.value;
+        const id = `plr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+        const now = Date.now();
+        this.sql.exec(
+          `INSERT INTO ghosts (id, callsign, core, style, peak_rank, aim_tier, aim_combo, score, wave, hue, top_shard, is_seeded, client_ip, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+          id, g.callsign, g.core, g.style, g.peakRank, g.aimTier, g.aimCombo, g.score, g.wave, g.hue, g.topShard, ip, now,
+        );
+
+        // Cap ghosts per known IP so a single caller cannot flood the global roster.
+        if (ip !== 'unknown') {
+          this.sql.exec(
+            `DELETE FROM ghosts
+             WHERE is_seeded = 0 AND client_ip = ?
+               AND id NOT IN (
+                 SELECT id FROM ghosts
+                 WHERE is_seeded = 0 AND client_ip = ?
+                 ORDER BY score DESC, created_at DESC
+                 LIMIT ?
+               )`,
+            ip, ip, MAX_GHOSTS_PER_IP,
+          );
+        }
+
+        // Retain top Hall-of-Fame scores plus newest remaining runs (total <= 72 human ghosts)
+        // so low-score bursts cannot evict established human runs. Seeded aces stay intact.
+        this.sql.exec(
+          `DELETE FROM ghosts
+           WHERE is_seeded = 0
+             AND id NOT IN (
+               SELECT id FROM (
+                 SELECT id FROM ghosts
+                 WHERE is_seeded = 0
+                 ORDER BY score DESC, peak_rank DESC, created_at DESC, id DESC
+                 LIMIT ?
+               )
+               UNION ALL
+               SELECT id FROM (
+                 SELECT id FROM ghosts
+                 WHERE is_seeded = 0
+                   AND id NOT IN (
+                     SELECT id FROM ghosts
+                     WHERE is_seeded = 0
+                     ORDER BY score DESC, peak_rank DESC, created_at DESC, id DESC
+                     LIMIT ?
+                   )
+                 ORDER BY created_at DESC, id DESC
+                 LIMIT ?
+               )
+             )`,
+          HALL_OF_FAME_SLOTS, HALL_OF_FAME_SLOTS, RECENT_GHOST_SLOTS,
+        );
+
+        const totalPlayersRow = this.sql.exec('SELECT COUNT(*) AS c FROM ghosts WHERE is_seeded = 0').one();
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            id,
+            callsign: g.callsign,
+            humanCount: Number(totalPlayersRow?.c ?? 0),
+          }),
+          { status: 201, headers: JSON_HEADERS },
+        );
+      }
+
+      return new Response(JSON.stringify({ error: 'method not allowed' }), {
+        status: 405,
+        headers: { ...JSON_HEADERS, allow: 'GET, POST, OPTIONS' },
+      });
     }
 
-    if (request.method === 'POST' && url.pathname === '/api/ghosts/duel') {
-      let body = {};
-      try { body = await request.json(); } catch {}
-      const delta = clampInt(body?.wins ?? 1, 1, 50, 1);
+    if (url.pathname === '/api/ghosts/duel') {
+      if (request.method !== 'POST') {
+        return new Response(JSON.stringify({ error: 'method not allowed' }), {
+          status: 405,
+          headers: { ...JSON_HEADERS, allow: 'POST, OPTIONS' },
+        });
+      }
+
+      const rl = this.checkRateLimit('postDuel', ip, RATE_LIMITS.postDuel);
+      if (!rl.allowed) {
+        return new Response(JSON.stringify({ error: 'rate limited' }), {
+          status: 429,
+          headers: { ...JSON_HEADERS, 'retry-after': String(rl.retryAfter) },
+        });
+      }
+
+      const parsed = await readJsonBody(request);
+      if (!parsed.ok) {
+        return new Response(JSON.stringify({ error: parsed.error }), {
+          status: parsed.status,
+          headers: JSON_HEADERS,
+        });
+      }
+
+      const rawWins = parsed.body.wins === undefined ? 1 : parsed.body.wins;
+      if (typeof rawWins !== 'number' || !Number.isInteger(rawWins) || rawWins !== 1) {
+        return new Response(JSON.stringify({ error: 'invalid wins: single-match delta must be 1' }), {
+          status: 400,
+          headers: JSON_HEADERS,
+        });
+      }
+
       this.sql.exec(
-        `INSERT INTO stats (key, val) VALUES ('duels_won', ?)
-         ON CONFLICT(key) DO UPDATE SET val = val + excluded.val`,
-        delta,
+        `INSERT INTO stats (key, val) VALUES ('duels_won', 1)
+         ON CONFLICT(key) DO UPDATE SET val = val + 1`,
       );
       const row = this.sql.exec(`SELECT val FROM stats WHERE key = 'duels_won'`).toArray()[0];
       return new Response(
