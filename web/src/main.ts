@@ -497,7 +497,14 @@ async function main(): Promise<void> {
 
   void ghostNet.fetchLiveRoster().then(() => {
     updateGhostNetBadge();
-    if (game) syncGhostsIntoWasm(game);
+    if (game) {
+      if (game.active_ghost_id() < 0) {
+        pendingGhostSync = false;
+        syncGhostsIntoWasm(game);
+      } else {
+        pendingGhostSync = true;
+      }
+    }
   });
 
   // Restore saved preferences.
@@ -566,6 +573,8 @@ async function main(): Promise<void> {
   let currentSeed = urlSeed ?? ((Math.random() * 0xffffffff) >>> 0);
   let isDailyRun = false;
   let game = new Game(viewW, viewH, currentSeed);
+  let pendingGhostSync = false;
+  ghostNet.setActiveGhostProvider(() => game.active_ghost_id());
   let isStarted = autoStart;
   let isPaused = false;
   let modalShown = false;
@@ -596,10 +605,10 @@ async function main(): Promise<void> {
   let augBeamBuf = new Float32Array(0);
 
   const resetWasmViews = (): void => {
-    circlesPtr = -1; circlesLen = 0;
-    beamsPtr = -1; beamsLen = 0;
-    popupsPtr = -1; popupsLen = 0;
-    aimTargetsPtr = -1; aimTargetsLen = 0;
+    circlesPtr = -1; circlesLen = 0; circlesView = new Float32Array(0);
+    beamsPtr = -1; beamsLen = 0; beamsView = new Float32Array(0);
+    popupsPtr = -1; popupsLen = 0; popupsView = new Float32Array(0);
+    aimTargetsPtr = -1; aimTargetsLen = 0; aimTargetsView = new Float32Array(0);
     beamBirthTimes.clear();
   };
 
@@ -689,6 +698,7 @@ async function main(): Promise<void> {
     game.free();
     game = new Game(viewW, viewH, currentSeed);
     game.set_prism_core(selectedCore);
+    pendingGhostSync = false;
     syncGhostsIntoWasm(game);
     resetWasmViews();
     resetHudCache();
@@ -1175,7 +1185,17 @@ async function main(): Promise<void> {
         score: game.score(),
         wave: game.wave() + 1,
         topShard: topShardStr,
-      }).then(() => updateGhostNetBadge());
+      }).then(() => {
+        updateGhostNetBadge();
+        if (game && !deathShown) {
+          if (game.active_ghost_id() < 0) {
+            pendingGhostSync = false;
+            syncGhostsIntoWasm(game);
+          } else {
+            pendingGhostSync = true;
+          }
+        }
+      });
     }
 
     const shardText = ownedShards.map((s) => `${s.name} L${s.level}`).join(', ');
@@ -1203,6 +1223,12 @@ async function main(): Promise<void> {
     ensureAudio();
     audio.playUiSelect();
     game.continue_endless();
+    if (game.active_ghost_id() < 0) {
+      pendingGhostSync = false;
+      syncGhostsIntoWasm(game);
+    } else {
+      pendingGhostSync = true;
+    }
     hideDeathScreen();
     input.clearKeys();
     overlay.announce('ENDLESS OVERDRIVE', '#ffd95e', 'ESCALATING WAVES & OVERDRIVE BOSSES');
@@ -1415,6 +1441,9 @@ async function main(): Promise<void> {
     game.set_overdrive_input(overdrivePressed);
     game.set_aim_input(aim.offsetX, aim.offsetY, aim.active, aim.clicked && !modalShown && !deathShown, aim.held && !modalShown && !deathShown);
     game.update(simDt);
+    // Refresh WASM typed-array views immediately after update() so aimTargetsView
+    // and all render buffers reflect any Vec reallocation or memory growth.
+    refreshBuffers();
 
     const pulseHitStop = game.hit_stop_pulse();
     if (pulseHitStop > 0.1) hitStopTimer = Math.max(hitStopTimer, 0.024 + pulseHitStop * 0.028);
@@ -1441,6 +1470,10 @@ async function main(): Promise<void> {
     const deadeyeLocks = game.deadeye_locks_count();
     const duelsWon = game.ghost_duels_won();
     const activeGhostId = game.active_ghost_id();
+    if (pendingGhostSync && activeGhostId < 0) {
+      pendingGhostSync = false;
+      syncGhostsIntoWasm(game);
+    }
     const activeGhostGolden = game.active_ghost_is_golden();
     const surgeTier = game.surge_tier();
     const surgeEnergyPct = game.surge_energy_pct();
@@ -1750,8 +1783,6 @@ async function main(): Promise<void> {
       }
       lastActiveBits = activeBits; lastNearBits = nearBits;
     }
-
-    refreshBuffers();
 
     const beamCount = beamsLen;
     let renderBeams: Float32Array;
