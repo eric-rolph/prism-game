@@ -1834,6 +1834,11 @@ async function main(): Promise<void> {
         lowHp: lowHpFactor,
         bossMood: bossActive ? 1.0 : 0.0,
       },
+      [
+        game.cam_normal_x(), game.cam_normal_y(), game.cam_normal_z(),
+        game.cam_east_x(), game.cam_east_y(), game.cam_east_z(),
+        game.cam_north_x(), game.cam_north_y(), game.cam_north_z(),
+      ],
     );
 
     overlay.ingestPopups(popupsView, popupsLen);

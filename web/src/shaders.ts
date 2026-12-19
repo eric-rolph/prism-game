@@ -402,6 +402,9 @@ in vec2 v_uv;
 
 uniform vec2  u_resolution;
 uniform vec2  u_camera;
+uniform vec3  u_cam_normal;
+uniform vec3  u_cam_east;
+uniform vec3  u_cam_north;
 uniform vec2  u_shake;
 uniform float u_arena_radius;
 uniform float u_time;
@@ -469,18 +472,13 @@ void main() {
     return;
   }
 
-  // Exact orthographic inverse projection onto the unit sphere centered on u_camera.
+  // Exact orthographic inverse projection onto the unit sphere centered on parallel-transported camera frame.
   float z = sqrt(max(0.0, 1.0 - r2));
   vec3 localN = vec3(q.x, q.y, z);
 
-  float camLon = u_camera.x / R;
-  float camLat = u_camera.y / R;
-  float sLon = sin(camLon), cLon = cos(camLon);
-  float sLat = sin(camLat), cLat = cos(camLat);
-
-  vec3 camNormal = vec3(sLon * cLat, sLat, cLon * cLat);
-  vec3 camEast   = vec3(cLon, 0.0, -sLon);
-  vec3 camNorth  = vec3(-sLon * sLat, cLat, -cLon * sLat);
+  vec3 camNormal = normalize(u_cam_normal);
+  vec3 camEast   = normalize(u_cam_east);
+  vec3 camNorth  = normalize(u_cam_north);
 
   vec3 worldN = normalize(camEast * localN.x + camNorth * localN.y + camNormal * localN.z);
 

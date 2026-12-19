@@ -1393,3 +1393,756 @@ fn resonance_surge_ignites_immediately_and_scales_with_levels_and_shards() {
         "Barrier + aim engagement must recharge player shield on hit"
     );
 }
+
+fn make_test_enemy(kind: EnemyKind, pos: Vec2, hp: f32, radius: f32) -> Enemy {
+    Enemy {
+        pos,
+        radius,
+        hp,
+        speed: 0.0,
+        kind,
+        state: EnemyState::Drifting,
+        state_timer: 0.0,
+        charge_dir: Vec2::ZERO,
+        color: [1.0, 0.5, 0.5],
+        contact_damage: 10.0,
+        slow_timer: 0.0,
+        no_xp: false,
+        spawn_grace: 0.0,
+        mini_boss: None,
+        prism_mark_timer: 0.0,
+        link_id: 0,
+        shield_broken_timer: 0.0,
+    }
+}
+
+#[test]
+fn apply_refract_deduplicates_hits_across_polyline_segments() {
+    let mut g = new_game(601);
+    g.prism_core = PrismCore::RefractionNova; // 0% base crit so damage is exact 40.0 (without starter Split/Mirror)
+    set_build(
+        &mut g,
+        &[
+            (ShardKind::Refract, 6),
+            (ShardKind::Siphon, 1),
+        ],
+    );
+    g.player.hp = 50.0;
+    g.player.max_hp = 100.0;
+
+    // Large Brute centered directly along the beam so multiple Refract segments overlap it.
+    let brute_pos = tangent_endpoint_on_globe(g.player.pos, Vec2::new(180.0, 0.0));
+    g.enemies
+        .push(make_test_enemy(EnemyKind::Brute, brute_pos, 5000.0, 22.0));
+
+    let salvo = compose_salvo(g.player.pos, brute_pos, &g.enemies, &g.inventory);
+    assert_eq!(
+        salvo.len(),
+        1,
+        "Refract must keep 1 logical BeamRequest per ray instead of splitting into N independent requests"
+    );
+    assert_eq!(
+        salvo[0].waypoints.len(),
+        11,
+        "Refract L6 produces 12 polyline segments (11 intermediate waypoints)"
+    );
+    assert!(
+        (salvo[0].total_length() - 450.0).abs() < 1.0,
+        "logical ray must retain full reach"
+    );
+
+    g.fire_beam(salvo[0].clone(), g.player.pos, false);
+
+    // Enemy must take exactly 1x beam damage (40.0), NOT multiplied by overlapping polyline segments!
+    assert!(
+        (g.enemies[0].hp - 4960.0).abs() < 1e-3,
+        "expected exactly 40.0 damage (1x), got {} dmg",
+        5000.0 - g.enemies[0].hp
+    );
+    // Siphon must heal exactly 1x (1.0 HP).
+    assert!(
+        (g.player.hp - 51.0).abs() < 1e-3,
+        "expected Siphon heal of 1.0 HP (not multiplied), got {}",
+        g.player.hp - 50.0
+    );
+    assert_eq!(g.beams.len(), 12, "expected 12 polyline segments");
+
+    // Now enable Diffract L1 and verify it spawns exactly 1 sub-beam (not multiplied across segments).
+    g.inventory.upgrade(ShardKind::Diffract);
+    g.beams.clear();
+    g.fire_beam(salvo[0].clone(), g.player.pos, false);
+    assert_eq!(
+        g.beams.len(),
+        13,
+        "expected 12 polyline segments + 1 Diffract sub-beam (not multiplied), got {}",
+        g.beams.len()
+    );
+}
+
+#[test]
+fn dead_target_filtering_skips_corpses_in_echo_and_afterimage_queries() {
+    let mut g = new_game(602);
+    // Dead corpse very close to player.
+    let dead_pos = tangent_endpoint_on_globe(g.player.pos, Vec2::new(60.0, 0.0));
+    let alive1_pos = tangent_endpoint_on_globe(g.player.pos, Vec2::new(140.0, 40.0));
+    let alive2_pos = tangent_endpoint_on_globe(g.player.pos, Vec2::new(0.0, 220.0));
+    g.enemies
+        .push(make_test_enemy(EnemyKind::Drone, dead_pos, 0.0, 9.0));
+    g.enemies
+        .push(make_test_enemy(EnemyKind::Drone, alive1_pos, 200.0, 9.0));
+    g.enemies
+        .push(make_test_enemy(EnemyKind::Drone, alive2_pos, 200.0, 9.0));
+
+    let nearest = g.find_nearest_enemy_pos_from(g.player.pos).unwrap();
+    assert!(
+        globe_distance(nearest, alive1_pos) < 1.0,
+        "find_nearest_enemy_pos_from must skip dead corpse and return alive1"
+    );
+
+    let secondary = g.find_secondary_target().unwrap();
+    assert!(
+        globe_distance(secondary, alive2_pos) < 1.0,
+        "find_secondary_target must skip dead corpse and return alive2"
+    );
+
+    // Refract curve must home toward alive1, not dead corpse at (60, 0).
+    let mut inv = Inventory::default();
+    for _ in 0..4 {
+        inv.upgrade(ShardKind::Refract);
+    }
+    let salvo = compose_salvo(g.player.pos, alive1_pos, &g.enemies, &inv);
+    assert!(!salvo.is_empty());
+    // Also remove alive1 leaving only dead corpse and alive2, then verify compose_salvo / Echo won't bend toward corpse.
+    g.enemies[1].hp = -5.0;
+    let nearest_after = g.find_nearest_enemy_pos_from(g.player.pos).unwrap();
+    assert!(globe_distance(nearest_after, alive2_pos) < 1.0);
+    assert!(
+        g.find_secondary_target().is_none(),
+        "only 1 alive enemy remains, secondary target must be None instead of dead corpse"
+    );
+    // Fire an afterimage/echo salvo: must target alive2 and never damage dead enemies.
+    let fired = g.fire_primary_inner(false, true, None, None);
+    assert!(fired);
+    assert!(g.enemies[2].hp < 200.0, "echo salvo must hit living enemy");
+    assert_eq!(g.enemies[0].hp, 0.0, "dead corpse must not be targeted");
+}
+
+#[test]
+fn reflector_shield_reflects_with_surface_normal_truncates_and_deals_real_damage() {
+    let mut g = new_game(603);
+    g.set_prism_core(2); // RefractionNova: 0% base crit so chip damage is exact 22.0
+    // Reflector at (200, 10) facing (-1, 0). A horizontal beam along y=0 hits the lower-front
+    // curved quadrant of its shield (y_rel = -10), reflecting downward-left by true surface normal!
+    let refl_pos = tangent_endpoint_on_globe(g.player.pos, Vec2::new(200.0, 10.0));
+    let mut reflector = make_test_enemy(EnemyKind::Reflector, refl_pos, 1000.0, 15.5);
+    reflector.charge_dir = Vec2::new(-1.0, 0.0);
+    g.enemies.push(reflector);
+
+    // Drone placed directly behind the Reflector shield — must NOT take pass-through damage.
+    let behind_pos = tangent_endpoint_on_globe(g.player.pos, Vec2::new(260.0, 10.0));
+    g.enemies
+        .push(make_test_enemy(EnemyKind::Drone, behind_pos, 500.0, 9.0));
+
+    // Compute exact reflected ray target off the curved shield surface normal at y_rel = -10:
+    // R_eff = 15.5 + 1.4 = 16.9, x_hit = 200 - sqrt(16.9^2 - 10^2) ≈ 186.38, y_hit = 0.
+    // normal = (-13.62, -10.0) / 16.9 = (-0.806, -0.592), refl = (-0.299, -0.954).
+    let refl_target = tangent_endpoint_on_globe(g.player.pos, Vec2::new(156.5, -95.4));
+    g.enemies
+        .push(make_test_enemy(EnemyKind::Drone, refl_target, 500.0, 9.0));
+
+    let req = BeamRequest::straight(
+        g.player.pos,
+        g.player.pos + Vec2::new(450.0, 0.0),
+        2.8,
+        100.0,
+        [0.55, 1.0, 1.0],
+    );
+    g.fire_beam(req, g.player.pos, false);
+
+    assert!(
+        (g.enemies[0].hp - 978.0).abs() < 1e-2,
+        "Reflector frontal shield must take 22% chip damage (22.0), got {}",
+        1000.0 - g.enemies[0].hp
+    );
+    assert_eq!(
+        g.enemies[1].hp, 500.0,
+        "enemy behind Reflector shield must take 0 damage (primary beam truncated at shield)"
+    );
+    assert!(
+        g.enemies[2].hp < 500.0,
+        "reflected ray off true surface normal must deal real damage to target on reflected path, hp={}",
+        g.enemies[2].hp
+    );
+    // Primary beam visual must be truncated near x ≈ 186.4 (< 200), not extending to 450.
+    let primary_len = globe_distance(g.beams[0].start, g.beams[0].end);
+    assert!(
+        primary_len < 195.0,
+        "primary beam must truncate at shield intersection, got length {primary_len}"
+    );
+    assert!(
+        g.beams.len() >= 2,
+        "shield reflection must emit a separate reflected beam segment"
+    );
+
+    // Polar parallel-transport test: place player and Reflector across the North Pole.
+    let mut gp = new_game(604);
+    gp.prism_core = PrismCore::RefractionNova; // 0% base crit for deterministic chip damage
+    gp.player.pos = Vec2::new(0.0, GLOBE_RADIUS * (std::f32::consts::FRAC_PI_2 - 0.08));
+    gp.sync_player_frame_from_pos();
+    // Reflector across the North Pole (0.16 rad straight north in player_frame).
+    let pole_refl_pos = gp.player_frame.endpoint(Vec2::new(0.0, 192.0));
+    let mut pole_refl = make_test_enemy(EnemyKind::Reflector, pole_refl_pos, 1000.0, 15.5);
+    // Face directly back toward player in Reflector's own tangent frame.
+    pole_refl.charge_dir = nearest_globe_delta(pole_refl_pos, gp.player.pos).normalize_or_zero();
+    gp.enemies.push(pole_refl);
+
+    let pole_behind = gp.player_frame.endpoint(Vec2::new(0.0, 260.0));
+    gp.enemies
+        .push(make_test_enemy(EnemyKind::Drone, pole_behind, 500.0, 9.0));
+
+    let beam_target = gp.player_frame.endpoint(Vec2::new(0.0, 450.0));
+    let dir_at_player = nearest_globe_delta(gp.player.pos, beam_target).normalize_or_zero();
+    let req_p = BeamRequest::straight(
+        gp.player.pos,
+        gp.player.pos + dir_at_player * 450.0,
+        2.8,
+        100.0,
+        [1.0; 3],
+    );
+    gp.fire_beam(req_p, gp.player.pos, false);
+
+    assert!(
+        gp.enemies[0].hp < 1000.0 && gp.enemies[0].hp > 970.0,
+        "polar-transported beam must hit Reflector shield at 0.22x chip damage, got hp={}",
+        gp.enemies[0].hp
+    );
+    assert_eq!(
+        gp.enemies[1].hp, 500.0,
+        "polar Reflector shield must truncate primary beam without hitting enemy behind it"
+    );
+}
+
+#[test]
+fn sentinel_shield_reflection_truncates_and_deals_real_damage() {
+    let mut g = new_game(605);
+    g.time = SENTINEL_SPAWN_TIME;
+    g.maybe_spawn_sentinel();
+    {
+        let boss = g.boss.as_mut().unwrap();
+        boss.state = BossState::Active;
+        boss.pos = Vec2::new(250.0, 0.0);
+        // Put shield 0 directly in front of boss at (178.0, 0.0).
+        boss.shield_angle = std::f32::consts::PI;
+        boss.shield_hp = [SENTINEL_SHIELD_HP; 3];
+        boss.hp = SENTINEL_HP;
+    }
+
+    // Place a Drone along the off-center surface-normal reflection off shield 0.
+    // Shield 0 is at (178, 0), radius 12 + cap_half 1.4 = 13.4.
+    // Ray along y = +6 hits shield 0 at (178 - 11.98, 6) = (166.02, 6).
+    // normal = (-11.98, 6) / 13.4 = (-0.894, 0.448), refl = (-0.599, 0.801).
+    let refl_drone_pos = tangent_endpoint_on_globe(Vec2::new(166.0, 6.0), Vec2::new(-0.599, 0.801) * 100.0);
+    g.enemies
+        .push(make_test_enemy(EnemyKind::Drone, refl_drone_pos, 500.0, 9.0));
+
+    let req = BeamRequest::straight(
+        Vec2::new(0.0, 6.0),
+        Vec2::new(450.0, 6.0),
+        2.8,
+        100.0,
+        [1.0; 3],
+    );
+    g.fire_beam(req, Vec2::ZERO, false);
+
+    let boss = g.boss.as_ref().unwrap();
+    assert!(
+        boss.shield_hp[0] < SENTINEL_SHIELD_HP,
+        "Sentinel shield 0 must take damage"
+    );
+    assert_eq!(
+        boss.hp, SENTINEL_HP,
+        "Sentinel core behind active shield must take 0 pass-through damage"
+    );
+    assert!(
+        g.enemies[0].hp < 500.0,
+        "reflected ray from Sentinel shield must deal real damage to valid enemy target, hp={}",
+        g.enemies[0].hp
+    );
+    let primary_len = globe_distance(g.beams[0].start, g.beams[0].end);
+    assert!(
+        primary_len < 175.0,
+        "primary beam must truncate at Sentinel shield surface, got len {primary_len}"
+    );
+}
+
+#[test]
+fn crystal_optical_snell_fresnel_tir_and_dispersion() {
+    // 1. Unit optical physics checks: Snell's law, Fresnel R, TIR threshold.
+    let n_crystal = 1.5_f32;
+    let d_in = Vec2::new(30.0_f32.to_radians().cos(), 30.0_f32.to_radians().sin());
+    let opt = snell_fresnel(d_in, Vec2::new(-1.0, 0.0), 1.0, n_crystal);
+    assert!(opt.refract_dir.is_some());
+    let sin_t = opt.refract_dir.unwrap().y;
+    assert!(
+        (sin_t - 0.5 / 1.5).abs() < 1e-5,
+        "Snell's law sin(theta_t) must equal sin(30)/1.5, got {sin_t}"
+    );
+    assert!(opt.fresnel_r > 0.03 && opt.fresnel_r < 0.08);
+
+    let normal_inc = snell_fresnel(Vec2::X, -Vec2::X, 1.0, 1.5);
+    assert!(
+        (normal_inc.fresnel_r - 0.04).abs() < 1e-5,
+        "Fresnel at normal incidence for n=1.5 must be 0.04, got {}",
+        normal_inc.fresnel_r
+    );
+
+    // Exiting crystal at 50° (> critical angle 41.81°, sin(50) = 0.766 > 1/1.5 = 0.667) -> TIR!
+    let d_steep = Vec2::new(50.0_f32.to_radians().cos(), 50.0_f32.to_radians().sin());
+    let tir = snell_fresnel(d_steep, -Vec2::X, n_crystal, 1.0);
+    assert!(
+        tir.refract_dir.is_none(),
+        "sin(theta_i) > 1/n must produce Total Internal Reflection"
+    );
+    assert_eq!(tir.fresnel_r, 1.0);
+
+    // Cauchy dispersion ordering: n_R < n_G < n_B.
+    let nr = cauchy_ior(1.5, 0.025, SpectralBand::Red);
+    let ng = cauchy_ior(1.5, 0.025, SpectralBand::Green);
+    let nb = cauchy_ior(1.5, 0.025, SpectralBand::Blue);
+    assert!(nr < ng && ng < nb, "Cauchy dispersion must satisfy n_R < n_G < n_B");
+
+    // 2. End-to-end non-dispersive Crystal refraction + Fresnel reflection.
+    let mut g = new_game(606);
+    let crystal_pos = tangent_endpoint_on_globe(g.player.pos, Vec2::new(150.0, 0.0));
+    g.crystals.push(Crystal {
+        pos: crystal_pos,
+        radius: 50.0,
+        drift_vel: Vec2::ZERO,
+        ior: 1.5,
+        dispersion: 0.0,
+        angle: 0.0,
+        spin: 0.0,
+    });
+    // Enemy directly on un-refracted line behind crystal must be sheltered by Snell bending.
+    let straight_behind = tangent_endpoint_on_globe(g.player.pos, Vec2::new(260.0, 20.0));
+    g.enemies
+        .push(make_test_enemy(EnemyKind::Drone, straight_behind, 500.0, 8.0));
+
+    // Fire along y = +20 toward crystal face k=2 (normal at 150°): bends sharply away from y=20!
+    let req = BeamRequest::straight(
+        Vec2::new(0.0, 20.0),
+        Vec2::new(450.0, 20.0),
+        2.4,
+        100.0,
+        [1.0; 3],
+    );
+    g.fire_beam(req, Vec2::ZERO, false);
+
+    assert_eq!(
+        g.enemies[0].hp, 500.0,
+        "straight-ahead enemy behind crystal must not be hit by unbent ray"
+    );
+    assert!(
+        g.beams.len() >= 4,
+        "crystal interaction must emit entry, Fresnel reflection, internal, and exit segments (got {})",
+        g.beams.len()
+    );
+    // Verify a refracted exit segment bent significantly downward (out right side of crystal).
+    let has_downward_exit = g.beams.iter().any(|b| {
+        let dir = nearest_globe_delta(b.start, b.end).normalize_or_zero();
+        b.start.x > crystal_pos.x && dir.y < -0.15
+    });
+    assert!(
+        has_downward_exit,
+        "refracted prism exit ray must deflect strongly downward"
+    );
+
+    // 3. End-to-end TIR inside Crystal when hitting a facet at > critical angle (sin(70°) > 1/1.5).
+    let mut gtir = new_game(607);
+    gtir.crystals.push(Crystal {
+        pos: Vec2::new(100.0, 0.0),
+        radius: 60.0,
+        drift_vel: Vec2::ZERO,
+        ior: 1.5,
+        dispersion: 0.0,
+        angle: 0.0,
+        spin: 0.0,
+    });
+    // Start inside crystal at (85, 38) aiming at 20° -> hits top face (90°) first at 70° incidence (> 41.81°)!
+    let ray_start = Vec2::new(85.0, 38.0);
+    let ray_dir = Vec2::new(20.0_f32.to_radians().cos(), 20.0_f32.to_radians().sin());
+    let tir_req = BeamRequest::straight(
+        ray_start,
+        ray_start + ray_dir * 350.0,
+        2.8,
+        100.0,
+        [1.0; 3],
+    );
+    gtir.fire_beam(tir_req, ray_start, false);
+    assert!(
+        gtir.beams.len() >= 3,
+        "TIR inside crystal must produce internal bounce + subsequent segments, got {}",
+        gtir.beams.len()
+    );
+    // First TIR bounce off top face (normal (0, 1)) reflects y-direction from +sin(20°) to -sin(20°)!
+    let bounced_dir = nearest_globe_delta(gtir.beams[1].start, gtir.beams[1].end).normalize_or_zero();
+    assert!(
+        bounced_dir.y < -0.1,
+        "TIR off top crystal face must reflect downward inside crystal, got {:?}",
+        bounced_dir
+    );
+
+    // 4. End-to-end Cauchy chromatic dispersion when dispersion > 0.
+    let mut gdisp = new_game(608);
+    gdisp.crystals.push(Crystal {
+        pos: Vec2::new(150.0, 0.0),
+        radius: 50.0,
+        drift_vel: Vec2::ZERO,
+        ior: 1.5,
+        dispersion: 0.03,
+        angle: 0.0,
+        spin: 0.0,
+    });
+    let disp_req = BeamRequest::straight(
+        Vec2::new(0.0, 18.0),
+        Vec2::new(450.0, 18.0),
+        2.8,
+        120.0,
+        [1.0; 3],
+    );
+    gdisp.fire_beam(disp_req, Vec2::ZERO, false);
+    let has_red = gdisp.beams.iter().any(|b| b.color[0] > 0.9 && b.color[2] < 0.4);
+    let has_green = gdisp.beams.iter().any(|b| b.color[1] > 0.9 && b.color[0] < 0.4);
+    let has_blue = gdisp.beams.iter().any(|b| b.color[2] > 0.9 && b.color[0] < 0.45);
+    assert!(
+        has_red && has_green && has_blue,
+        "Cauchy dispersion must split Broadband beam into R/G/B rays"
+    );
+}
+
+#[test]
+fn polar_crossing_no_180_flip_and_geodesic_transport() {
+    // 1. Small-angle atan2 stability in nearest_globe_delta (vs old dot.acos() collapse).
+    let tiny = nearest_globe_delta(Vec2::ZERO, Vec2::new(0.01, 0.0));
+    assert!(
+        (tiny.x - 0.01).abs() < 1e-4,
+        "tangent.length().atan2(dot) must preserve sub-0.1px precision, got {:?}",
+        tiny
+    );
+
+    // 2. Player smoothly crosses North Pole (|lat| = pi/2) without 180-degree basis flip.
+    let mut g = new_game(609);
+    god_mode(&mut g);
+    g.player.pos = Vec2::new(0.0, GLOBE_RADIUS * (std::f32::consts::FRAC_PI_2 - 0.05));
+    g.sync_player_frame_from_pos();
+
+    // Place a beacon enemy across the pole ahead of the player.
+    let ahead_pos = g.player_frame.endpoint(Vec2::new(0.0, 140.0));
+    g.enemies
+        .push(make_test_enemy(EnemyKind::Brute, ahead_pos, 99999.0, 20.0));
+
+    let mut prev_north = g.cam_north();
+    let mut prev_proj_y = g.camera_project(g.enemies[0].pos).y - g.camera().y;
+    let mut min_dot = 1.0_f32;
+
+    for _ in 0..45 {
+        g.set_input(0.0, 1.0);
+        g.update(DT);
+        let cur_north = g.cam_north();
+        min_dot = min_dot.min(prev_north.dot(cur_north));
+        prev_north = cur_north;
+
+        let cur_proj_y = g.camera_project(g.enemies[0].pos).y - g.camera().y;
+        // Enemy ahead must approach smoothly along -Y in camera view, never jumping 180° to negative!
+        assert!(
+            cur_proj_y < prev_proj_y + 1.0,
+            "enemy projection must move smoothly without 180° polar flip: prev={prev_proj_y}, cur={cur_proj_y}"
+        );
+        prev_proj_y = cur_proj_y;
+    }
+    assert!(
+        min_dot > 0.98,
+        "parallel-transported camera frame must never snap 180° across pole, min dot={min_dot}"
+    );
+    assert!(
+        g.player.pos.x.abs() > GLOBE_RADIUS * 2.5,
+        "player must actually cross over the North Pole onto the opposite meridian, pos={:?}",
+        g.player.pos
+    );
+
+    // 3. Projectile & particle geodesic transport across North Pole.
+    let mut gp = new_game(610);
+    god_mode(&mut gp);
+    gp.player.pos = Vec2::new(0.0, -GLOBE_RADIUS * 0.5); // far away so no collision
+    gp.sync_player_frame_from_pos();
+    let start_proj = Vec2::new(0.0, GLOBE_RADIUS * (std::f32::consts::FRAC_PI_2 - 0.01));
+    gp.projectiles.push(Projectile {
+        pos: start_proj,
+        vel: Vec2::new(0.0, 300.0),
+        life: 0.0,
+        damage: 10.0,
+        radius: 4.0,
+    });
+    gp.particles.push(Particle {
+        pos: start_proj,
+        vel: Vec2::new(0.0, 300.0),
+        life: 0.0,
+        max_life: 5.0,
+        color: [1.0; 3],
+        size: 2.0,
+    });
+    for _ in 0..20 {
+        gp.update(DT);
+    }
+    // Projectile & particle must have crossed the pole and continued traveling past it (distance from start ~ 100 px).
+    let d_proj = globe_distance(start_proj, gp.projectiles[0].pos);
+    let d_part = globe_distance(start_proj, gp.particles[0].pos);
+    assert!(
+        d_proj > 85.0,
+        "projectile must transport smoothly across North Pole instead of boomeranging, moved {d_proj} px"
+    );
+    assert!(
+        d_part > 50.0,
+        "particle must transport smoothly across North Pole instead of boomeranging, moved {d_part} px"
+    );
+
+    // 4. Multi-segment ray geodesic transport across North Pole (and tangent_segment_on_globe).
+    let pole_origin = Vec2::new(0.0, GLOBE_RADIUS * (std::f32::consts::FRAC_PI_2 - 0.05));
+    let (seg_s, seg_e) = tangent_segment_on_globe(
+        pole_origin,
+        pole_origin + Vec2::new(0.0, 120.0),
+        pole_origin + Vec2::new(0.0, 240.0),
+    );
+    assert!(
+        globe_distance(pole_origin, seg_e) > globe_distance(pole_origin, seg_s) + 100.0,
+        "tangent_segment_on_globe across North Pole must continue away from origin instead of reversing 180°"
+    );
+
+    let mut gr = new_game(611);
+    set_build(&mut gr, &[(ShardKind::Refract, 3)]);
+    gr.player.pos = Vec2::new(0.0, GLOBE_RADIUS * (std::f32::consts::FRAC_PI_2 - 0.05));
+    gr.sync_player_frame_from_pos();
+    let far_target = gr.player_frame.endpoint(Vec2::new(0.0, 260.0));
+    gr.enemies
+        .push(make_test_enemy(EnemyKind::Brute, far_target, 1000.0, 18.0));
+    assert!(gr.fire_primary(), "primary salvo must fire across North Pole");
+    assert!(
+        gr.enemies[0].hp < 1000.0,
+        "multi-segment Refract ray must geodesically transport across North Pole and hit target on far side"
+    );
+}
+
+#[test]
+fn swept_collisions_and_spatial_grid_sync() {
+    // 1. InterferencePulse swept annulus [prev_r - r, curr_r + r].
+    let mut g = new_game(612);
+    god_mode(&mut g);
+    g.enemies.push(make_test_enemy(
+        EnemyKind::Drone,
+        Vec2::new(120.0, 0.0),
+        500.0,
+        8.0,
+    ));
+    g.pulses.push(InterferencePulse {
+        pos: Vec2::ZERO,
+        life: 0.0,
+        max_life: 0.1,
+        max_radius: 1000.0, // expands 0 -> 166.7 in 1 frame (1/60s), skipping d=120 without swept annulus!
+        kind: PulseKind::Interference,
+        damage_multiplier: 2.0,
+    });
+    g.update(DT);
+    assert!(
+        g.enemies[0].hp < 500.0,
+        "swept annulus must catch fast-expanding InterferencePulse crossing enemy in 1 frame"
+    );
+
+    // 2. VoidShockwave player.altitude jump check.
+    let mut gj = new_game(613);
+    gj.player.hp = 100.0;
+    gj.player.max_hp = 100.0;
+    gj.player.iframe_timer = 0.0;
+    // Trigger jump arc cleanly: jump_timer = JUMP_DURATION * 0.5 -> altitude = 1.0!
+    gj.jump_timer = JUMP_DURATION * 0.5;
+    gj.void_shockwaves.push(VoidShockwave {
+        pos: Vec2::new(5.0, 0.0),
+        life: 0.0,
+        max_life: 1.0,
+        max_radius: 400.0,
+        damage: 40.0,
+        hit_player: false,
+    });
+    gj.update(DT);
+    assert_eq!(
+        gj.player.hp, 100.0,
+        "airborne player (altitude >= 0.14) must jump over VoidShockwave without taking damage"
+    );
+    assert!(
+        !gj.void_shockwaves[0].hit_player,
+        "VoidShockwave must not mark airborne player as hit"
+    );
+
+    // Grounded player takes damage on same shockwave.
+    gj.jump_timer = 0.0;
+    gj.player.altitude = 0.0;
+    gj.void_shockwaves[0].life = 0.0;
+    gj.update(DT);
+    assert!(
+        gj.player.hp < 100.0,
+        "grounded player must take VoidShockwave damage"
+    );
+
+    // 3. Swept capsule check for fast projectile vs player & crystal (using p.radius).
+    let mut gp = new_game(614);
+    gp.player.hp = 100.0;
+    gp.player.max_hp = 100.0;
+    gp.player.iframe_timer = 0.0;
+    // Projectile moves from x=-30 to x=+30 in 1 frame (60px step > 2*(p.radius+player.radius))!
+    gp.projectiles.push(Projectile {
+        pos: Vec2::new(-30.0, 0.0),
+        vel: Vec2::new(3600.0, 0.0),
+        life: 0.0,
+        damage: 25.0,
+        radius: 6.0,
+    });
+    gp.update(DT);
+    assert!(
+        gp.player.hp < 100.0,
+        "swept capsule must catch fast projectile crossing player in one frame"
+    );
+
+    // Projectile with large p.radius > PROJ_RADIUS hits Crystal via swept capsule + p.radius.
+    let mut gc = new_game(615);
+    god_mode(&mut gc);
+    gc.player.pos = Vec2::new(0.0, -500.0);
+    gc.sync_player_frame_from_pos();
+    gc.crystals.push(Crystal {
+        pos: Vec2::new(0.0, 50.0),
+        radius: 40.0,
+        drift_vel: Vec2::ZERO,
+        ior: 1.5,
+        dispersion: 0.0,
+        angle: 0.0,
+        spin: 0.0,
+    });
+    // Pass at y = 2.0 (distance to crystal center = 48.0).
+    // With PROJ_RADIUS=4.0: 4.0 + 40.0 = 44.0 < 48.0 (would miss!).
+    // With p.radius=12.0: 12.0 + 40.0 = 52.0 > 48.0 (must collide and die!).
+    gc.projectiles.push(Projectile {
+        pos: Vec2::new(-40.0, 2.0),
+        vel: Vec2::new(4800.0, 0.0),
+        life: 0.0,
+        damage: 10.0,
+        radius: 12.0,
+    });
+    gc.update(DT);
+    assert!(
+        gc.projectiles.is_empty(),
+        "swept projectile-crystal collision must use p.radius instead of hardcoded PROJ_RADIUS"
+    );
+
+    // 4. Swept gem collection across fast player movement.
+    let mut gg = new_game(616);
+    god_mode(&mut gg);
+    set_build(&mut gg, &[(ShardKind::Momentum, 6)]);
+    // Player runs straight over a gem at x=40 in one frame (speed ~4665 px/s -> 77px/frame).
+    gg.gems.push(XpGem {
+        pos: Vec2::new(40.0, 0.0),
+        value: 5,
+        life: 0.0,
+    });
+    gg.set_input(1.0, 0.0);
+    gg.update(DT);
+    assert_eq!(
+        gg.gems_collected(),
+        1,
+        "swept gem check must collect gem passed over in a single high-speed frame"
+    );
+
+    // 5. SpatialGrid Pulsar 42.0 padding & damage_area grid sync.
+    let mut gs = new_game(617);
+    let mut pulsar = make_test_enemy(
+        EnemyKind::Pulsar,
+        Vec2::new(100.0 + PULSAR_PULSE_RADIUS - 1.0, 0.0),
+        1000.0,
+        PULSAR_PULSE_RADIUS,
+    );
+    pulsar.state = EnemyState::Pulsing;
+    gs.enemies.push(pulsar);
+    gs.rebuild_spatial_grid();
+    let mut found_circle = Vec::new();
+    gs.spatial
+        .query_circle(Vec2::ZERO, 100.0, |i| found_circle.push(i));
+    assert!(
+        found_circle.contains(&0),
+        "SpatialGrid::query_circle must pad by 42.0 to catch max-radius Pulsar"
+    );
+    let mut found_seg = Vec::new();
+    gs.spatial
+        .query_segment(Vec2::new(0.0, -50.0), Vec2::new(0.0, 50.0), 100.0, |i| {
+            found_seg.push(i)
+        });
+    assert!(
+        found_seg.contains(&0),
+        "SpatialGrid::query_segment must pad by 42.0 to catch max-radius Pulsar"
+    );
+
+    // damage_area pushes enemy and immediately syncs SpatialGrid so subsequent beam hits it at new pos.
+    let mut gd = new_game(618);
+    gd.enemies.push(make_test_enemy(
+        EnemyKind::Drone,
+        Vec2::new(40.0, 0.0),
+        500.0,
+        9.0,
+    ));
+    let hits = gd.damage_area(Vec2::ZERO, 80.0, 50.0, 260.0, 0.0, 1.0);
+    assert_eq!(hits, 1);
+    let pushed_pos = gd.enemies[0].pos;
+    assert!(
+        pushed_pos.x > 100.0,
+        "damage_area impulse must push enemy outward, got {:?}",
+        pushed_pos
+    );
+    let hp_after_push = gd.enemies[0].hp;
+    // Fire perpendicular beam directly through pushed_pos without calling update() in between!
+    let req = BeamRequest::straight(
+        Vec2::new(pushed_pos.x, -100.0),
+        Vec2::new(pushed_pos.x, 100.0),
+        4.0,
+        80.0,
+        [1.0; 3],
+    );
+    gd.fire_beam(req, Vec2::ZERO, false);
+    assert!(
+        gd.enemies[0].hp < hp_after_push,
+        "damage_area must sync SpatialGrid after pushing enemies so immediate beam queries find them"
+    );
+}
+
+#[test]
+fn render_does_not_double_split_chromatic_or_double_scale_lens() {
+    let mut g = new_game(619);
+    set_build(&mut g, &[(ShardKind::Chromatic, 4), (ShardKind::Lens, 4)]);
+    g.beams.push(Beam {
+        start: Vec2::ZERO,
+        end: Vec2::new(200.0, 0.0),
+        life: 0.0,
+        max_life: 0.2,
+        thickness: 6.0,
+        color: [1.0, 0.35, 0.4],
+        is_echo: false,
+    });
+    g.build_draw_buffers();
+    // Expect 1 primary beam + 1 inner filament = 2 BeamInstances (NOT 3x Chromatic split = 4).
+    assert_eq!(
+        g.beams().len(),
+        2,
+        "render must not double-split Chromatic beams, got {} BeamInstances",
+        g.beams().len()
+    );
+    assert!(
+        (g.beams()[0].thickness - 6.0).abs() < 1e-4,
+        "render must not double-scale Lens thickness, expected 6.0, got {}",
+        g.beams()[0].thickness
+    );
+}

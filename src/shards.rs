@@ -479,14 +479,61 @@ pub const SYNERGIES: &[(ShardKind, ShardKind, &'static str)] = &[
     (ShardKind::Lance, ShardKind::Siphon, "SURGICAL DRAIN"),
 ];
 
-/// A ready-to-fire beam with concrete world-space endpoints.
+/// Wavelength band carried by a beam for Cauchy chromatic dispersion.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum SpectralBand {
+    Broadband,
+    Red,
+    Green,
+    Blue,
+}
+
+/// A ready-to-fire logical beam ray with concrete world-space endpoints
+/// (plus optional intermediate polyline waypoints when refracted).
 #[derive(Clone, Debug)]
 pub struct BeamRequest {
     pub start: Vec2,
     pub end: Vec2,
+    pub waypoints: Vec<Vec2>,
     pub thickness: f32,
     pub damage: f32,
     pub color: [f32; 3],
+    pub band: SpectralBand,
+}
+
+impl BeamRequest {
+    pub fn straight(
+        start: Vec2,
+        end: Vec2,
+        thickness: f32,
+        damage: f32,
+        color: [f32; 3],
+    ) -> Self {
+        Self {
+            start,
+            end,
+            waypoints: Vec::new(),
+            thickness,
+            damage,
+            color,
+            band: SpectralBand::Broadband,
+        }
+    }
+
+    pub fn initial_dir(&self) -> Vec2 {
+        let first_end = self.waypoints.first().copied().unwrap_or(self.end);
+        (first_end - self.start).normalize_or_zero()
+    }
+
+    pub fn total_length(&self) -> f32 {
+        let mut total = 0.0;
+        let mut prev = self.start;
+        for &w in &self.waypoints {
+            total += (w - prev).length();
+            prev = w;
+        }
+        total + (self.end - prev).length()
+    }
 }
 
 const BEAM_REACH: f32 = 450.0;
@@ -537,12 +584,14 @@ pub fn compose_salvo(
     // Stage 2: concrete base beams.
     let mut beams: Vec<BeamRequest> = directions
         .iter()
-        .map(|&d| BeamRequest {
-            start: player_pos,
-            end: player_pos + d * BEAM_REACH,
-            thickness: BEAM_THICKNESS,
-            damage: BEAM_DAMAGE,
-            color: BEAM_COLOR,
+        .map(|&d| {
+            BeamRequest::straight(
+                player_pos,
+                player_pos + d * BEAM_REACH,
+                BEAM_THICKNESS,
+                BEAM_DAMAGE,
+                BEAM_COLOR,
+            )
         })
         .collect();
 
@@ -622,13 +671,13 @@ pub fn compose_salvo(
             }
             let a = base_angle + step * i as f32;
             let dir = Vec2::new(a.cos(), a.sin());
-            beams.push(BeamRequest {
-                start: player_pos,
-                end: player_pos + dir * BEAM_REACH,
-                thickness: BEAM_THICKNESS * 0.6,
-                damage: ring_damage,
-                color: hue_to_rgb(i as f32 / ring_count as f32),
-            });
+            beams.push(BeamRequest::straight(
+                player_pos,
+                player_pos + dir * BEAM_REACH,
+                BEAM_THICKNESS * 0.6,
+                ring_damage,
+                hue_to_rgb(i as f32 / ring_count as f32),
+            ));
         }
     }
 
@@ -645,13 +694,13 @@ pub fn compose_salvo(
             }
             let a = base_angle + step * i as f32;
             let dir = Vec2::new(a.cos(), a.sin());
-            beams.push(BeamRequest {
-                start: player_pos,
-                end: player_pos + dir * BEAM_REACH * 0.8,
-                thickness: BEAM_THICKNESS * 0.7,
-                damage: BEAM_DAMAGE * 0.35,
-                color: hue_to_rgb(i as f32 / ring_count as f32 + 0.07),
-            });
+            beams.push(BeamRequest::straight(
+                player_pos,
+                player_pos + dir * BEAM_REACH * 0.8,
+                BEAM_THICKNESS * 0.7,
+                BEAM_DAMAGE * 0.35,
+                hue_to_rgb(i as f32 / ring_count as f32 + 0.07),
+            ));
         }
     }
 
@@ -726,19 +775,21 @@ fn apply_chromatic(beams: &mut Vec<BeamRequest>, level: u8) {
         let delta = b.end - b.start;
         let base_a = delta.y.atan2(delta.x);
         let reach = delta.length();
-        for &(angle_off, color) in &[
-            (offset_rad, [1.0, 0.35, 0.4]),
-            (0.0, [0.35, 1.0, 0.55]),
-            (-offset_rad, [0.4, 0.6, 1.0]),
+        for &(angle_off, color, band) in &[
+            (offset_rad, [1.0, 0.35, 0.4], SpectralBand::Red),
+            (0.0, [0.35, 1.0, 0.55], SpectralBand::Green),
+            (-offset_rad, [0.4, 0.6, 1.0], SpectralBand::Blue),
         ] {
             let a = base_a + angle_off;
             let dir = Vec2::new(a.cos(), a.sin());
             beams.push(BeamRequest {
                 start: b.start,
                 end: b.start + dir * reach,
+                waypoints: Vec::new(),
                 thickness: b.thickness,
                 damage: b.damage * dmg_mult,
                 color,
+                band,
             });
         }
     }
@@ -753,9 +804,9 @@ fn apply_refract(
     if level == 0 {
         return beams.to_vec();
     }
-    let segments = level as usize * 2; // 2, 4, 6, 8, 10
+    let segments = level as usize * 2; // 2, 4, 6, 8, 10, 12
     let blend = if homing_boost { 0.65 } else { 0.35 };
-    let mut out = Vec::with_capacity(beams.len() * segments);
+    let mut out = Vec::with_capacity(beams.len());
     for b in beams {
         let delta = b.end - b.start;
         let full_len = delta.length();
@@ -766,8 +817,9 @@ fn apply_refract(
         let seg_len = full_len / segments as f32;
         let mut pos = b.start;
         let mut dir = delta / full_len;
-        for _ in 0..segments {
-            // Bias direction toward nearest enemy from the current head.
+        let mut waypoints = Vec::with_capacity(segments.saturating_sub(1));
+        for seg_idx in 0..segments {
+            // Bias direction toward nearest living enemy from the current head.
             if let Some(nearest) = nearest_enemy_pos(pos, enemies) {
                 let to_enemy = (nearest - pos).normalize_or_zero();
                 if to_enemy.length_squared() > 0.0 {
@@ -777,16 +829,20 @@ fn apply_refract(
                     }
                 }
             }
-            let end = pos + dir * seg_len;
-            out.push(BeamRequest {
-                start: pos,
-                end,
-                thickness: b.thickness,
-                damage: b.damage,
-                color: b.color,
-            });
-            pos = end;
+            pos += dir * seg_len;
+            if seg_idx + 1 < segments {
+                waypoints.push(pos);
+            }
         }
+        out.push(BeamRequest {
+            start: b.start,
+            end: pos,
+            waypoints,
+            thickness: b.thickness,
+            damage: b.damage,
+            color: b.color,
+            band: b.band,
+        });
     }
     out
 }
@@ -794,6 +850,7 @@ fn apply_refract(
 fn nearest_enemy_pos(from: Vec2, enemies: &[Enemy]) -> Option<Vec2> {
     enemies
         .iter()
+        .filter(|e| e.hp > 0.0)
         .map(|e| (e.pos, (e.pos - from).length_squared()))
         .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
         .map(|(p, _)| p)

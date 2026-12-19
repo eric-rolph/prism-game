@@ -4,16 +4,16 @@ use super::*;
 
 impl Game {
     pub(super) fn build_draw_buffers(&mut self) {
+        self.sync_player_frame_from_pos();
         self.circle_buf.clear();
         self.beam_buf.clear();
         self.popup_buf.clear();
         self.aim_target_buf.clear();
-        let camera = self.camera;
 
         // Pack Pink Ghost Player Snipers + Aim-Trainer Targets for WebGL2 bloom & 2D sniper gauges!
-        let player_screen = nearest_globe_pos(camera, self.player.pos);
+        let player_screen = self.camera_project(self.player.pos);
         for t in &self.aim_targets {
-            let pos = nearest_globe_pos(camera, t.pos);
+            let pos = self.camera_project(t.pos);
             let life_frac = (1.0 - t.life / t.max_life).clamp(0.0, 1.0);
             let mut flags = 0u32;
             if t.golden {
@@ -94,7 +94,7 @@ impl Game {
 
         // Dead-Eye Overdrive locked-on orbital target reticles!
         for &lp in &self.deadeye_locks {
-            let pos = nearest_globe_pos(camera, lp);
+            let pos = self.camera_project(lp);
             self.circle_buf.push(CircleInstance {
                 x: pos.x,
                 y: pos.y,
@@ -121,7 +121,7 @@ impl Game {
 
         // Capturable Prism Obelisk monolith + filling capture ring!
         if let Some(ob) = &self.obelisk {
-            let opos = nearest_globe_pos(camera, ob.pos);
+            let opos = self.camera_project(ob.pos);
             let pulse = 0.8 + 0.2 * (self.time * 4.5).sin();
             self.circle_buf.push(CircleInstance {
                 x: opos.x,
@@ -161,7 +161,7 @@ impl Game {
         }
 
         for &(world_pos, value, kind) in &self.raw_popups {
-            let pos = nearest_globe_pos(camera, world_pos);
+            let pos = self.camera_project(world_pos);
             self.popup_buf.push(DamagePopup {
                 x: pos.x,
                 y: pos.y,
@@ -174,7 +174,7 @@ impl Game {
         for f in &self.frost_fields {
             let t = f.life / f.max_life;
             let fade = (1.0 - t).powf(0.6); // linger bright, then fade
-            let pos = nearest_globe_pos(camera, f.pos);
+            let pos = self.camera_project(f.pos);
             self.circle_buf.push(CircleInstance {
                 x: pos.x,
                 y: pos.y,
@@ -204,7 +204,7 @@ impl Game {
         for p in &self.pulses {
             let t = p.life / p.max_life;
             let r = p.current_radius();
-            let pos = nearest_globe_pos(camera, p.pos);
+            let pos = self.camera_project(p.pos);
             let fade = (1.0 - t).clamp(0.0, 1.0);
             match p.kind {
                 PulseKind::Interference => {
@@ -317,10 +317,9 @@ impl Game {
 
         // Jump shadow — offset from the player so the hop reads as height.
         if self.player.altitude > 0.02 {
-            let mut shadow_pos = self.player.pos;
             let alt = self.player.altitude;
-            move_on_globe(&mut shadow_pos, Vec2::new(-18.0, 24.0) * alt);
-            let pos = nearest_globe_pos(camera, shadow_pos);
+            let shadow_pos = self.player_frame.endpoint(Vec2::new(-18.0, 24.0) * alt);
+            let pos = self.camera_project(shadow_pos);
             self.circle_buf.push(CircleInstance {
                 x: pos.x,
                 y: pos.y,
@@ -349,7 +348,7 @@ impl Game {
         let visible =
             self.player.iframe_timer <= 0.0 || ((self.player.iframe_timer * 16.0) as u32 % 2 == 0);
         if visible {
-            let pos = nearest_globe_pos(camera, self.player.pos);
+            let pos = self.camera_project(self.player.pos);
             let visual_r =
                 self.player.radius * PLAYER_VISUAL_SCALE * (1.0 + self.player.altitude * 0.45);
 
@@ -471,9 +470,8 @@ impl Game {
                     let angle = self.time * orbit_speed
                         + i as f32 * (std::f32::consts::TAU / emitter_count as f32);
                     let offset = Vec2::new(angle.cos(), angle.sin()) * orbit_r;
-                    let mut node_world = self.player.pos;
-                    move_on_globe(&mut node_world, offset);
-                    let np = nearest_globe_pos(camera, node_world);
+                    let node_world = self.player_frame.endpoint(offset);
+                    let np = self.camera_project(node_world);
                     self.circle_buf.push(CircleInstance {
                         x: np.x,
                         y: np.y,
@@ -497,9 +495,8 @@ impl Game {
                     let angle = -self.time * inner_speed
                         + i as f32 * (std::f32::consts::TAU / inner_count as f32);
                     let offset = Vec2::new(angle.cos(), angle.sin()) * inner_r;
-                    let mut node_world = self.player.pos;
-                    move_on_globe(&mut node_world, offset);
-                    let np = nearest_globe_pos(camera, node_world);
+                    let node_world = self.player_frame.endpoint(offset);
+                    let np = self.camera_project(node_world);
                     self.circle_buf.push(CircleInstance {
                         x: np.x,
                         y: np.y,
@@ -523,9 +520,8 @@ impl Game {
                     let angle =
                         spin + i as f32 * (std::f32::consts::TAU / geo_count as f32);
                     let offset = Vec2::new(angle.cos(), angle.sin()) * geo_r;
-                    let mut node_world = self.player.pos;
-                    move_on_globe(&mut node_world, offset);
-                    let np = nearest_globe_pos(camera, node_world);
+                    let node_world = self.player_frame.endpoint(offset);
+                    let np = self.camera_project(node_world);
                     let hue_shift = i as f32 / geo_count as f32;
                     let cr = 0.5 + 0.5 * (hue_shift * std::f32::consts::TAU).cos();
                     let cg = 0.5 + 0.5 * (hue_shift * std::f32::consts::TAU + 2.094).cos();
@@ -553,9 +549,8 @@ impl Game {
                 for i in 0..dot_count {
                     let angle = spin + i as f32 * std::f32::consts::TAU / dot_count as f32;
                     let offset = Vec2::new(angle.cos(), angle.sin()) * ring_r;
-                    let mut dot_world = self.player.pos;
-                    move_on_globe(&mut dot_world, offset);
-                    let dp = nearest_globe_pos(camera, dot_world);
+                    let dot_world = self.player_frame.endpoint(offset);
+                    let dp = self.camera_project(dot_world);
                     self.circle_buf.push(CircleInstance {
                         x: dp.x,
                         y: dp.y,
@@ -614,7 +609,7 @@ impl Game {
 
         // Altitude ring — crisp horizon ring at jump peak.
         if self.player.altitude > 0.05 {
-            let pos = nearest_globe_pos(camera, self.player.pos);
+            let pos = self.camera_project(self.player.pos);
             let ring_r =
                 self.player.radius * PLAYER_VISUAL_SCALE * (1.0 + self.player.altitude * 0.45) + 9.0;
             self.circle_buf.push(CircleInstance {
@@ -633,7 +628,7 @@ impl Game {
         // HP ring around player.
         let hp_frac = self.player.hp / self.player.max_hp;
         if hp_frac < 1.0 {
-            let pos = nearest_globe_pos(camera, self.player.pos);
+            let pos = self.camera_project(self.player.pos);
             self.circle_buf.push(CircleInstance {
                 x: pos.x,
                 y: pos.y,
@@ -648,14 +643,18 @@ impl Game {
         }
 
         // Halos — luminous golden crystal diamonds.
+        let surge_tier_f = self.surge_tier() as f32;
+        let event_horizon = self
+            .inventory
+            .has_synergy(ShardKind::Halo, ShardKind::Momentum);
+        let halo_radius_mult =
+            (if event_horizon { 0.72 } else { 1.0 }) * (1.0 + surge_tier_f * 0.06);
         for h in &self.halos {
-            let mut p = self.player.pos;
-            move_on_globe(&mut p, Vec2::new(h.angle.cos(), h.angle.sin()) * h.radius);
-            let p = nearest_globe_pos(camera, p);
+            let p = self.camera_project(self.halo_world_pos(h, halo_radius_mult));
             self.circle_buf.push(CircleInstance {
                 x: p.x,
                 y: p.y,
-                radius: h.size * 1.25,
+                radius: h.size * (1.0 + surge_tier_f * 0.08) * 1.25,
                 r: 1.0,
                 g: 0.94,
                 b: 0.62,
@@ -668,7 +667,7 @@ impl Game {
         // Barrier shield ring — crisp glowing optical bubble rim!
         if self.player.barrier_max > 0.0 {
             let fill = self.player.barrier_hp / self.player.barrier_max;
-            let pos = nearest_globe_pos(camera, self.player.pos);
+            let pos = self.camera_project(self.player.pos);
             self.circle_buf.push(CircleInstance {
                 x: pos.x,
                 y: pos.y,
@@ -684,7 +683,7 @@ impl Game {
 
         // Boss rendering — dispatches by kind.
         if let Some(boss) = &self.boss {
-            let pos = nearest_globe_pos(camera, boss.pos);
+            let pos = self.camera_project(boss.pos);
             let dying_alpha = if boss.state == BossState::Dying {
                 (boss.state_timer / BOSS_DEATH_TIME).clamp(0.0, 1.0)
             } else {
@@ -754,7 +753,7 @@ impl Game {
                                 }
                                 let shield_fill = boss.shield_hp[i] / SENTINEL_SHIELD_HP;
                                 let sp =
-                                    nearest_globe_pos(camera, Self::sentinel_shield_pos(boss, i));
+                                    self.camera_project(Self::sentinel_shield_pos(boss, i));
                                 self.circle_buf.push(CircleInstance {
                                     x: sp.x,
                                     y: sp.y,
@@ -774,7 +773,7 @@ impl Game {
                     BossState::Telegraphing => {
                         let t = (1.0 - boss.state_timer / BOSS_TELEGRAPH_TIME).clamp(0.0, 1.0);
                         for i in 0..3usize {
-                            let lp = nearest_globe_pos(camera, Self::hydra_lobe_pos(boss, i));
+                            let lp = self.camera_project(Self::hydra_lobe_pos(boss, i));
                             let [r, g, b] = HYDRA_LOBE_COLORS[i];
                             self.circle_buf.push(CircleInstance {
                                 x: lp.x,
@@ -806,7 +805,7 @@ impl Game {
                                 continue;
                             }
                             let lobe_fill = (boss.lobe_hp[i] / HYDRA_HP_PER_LOBE).clamp(0.0, 1.0);
-                            let lp = nearest_globe_pos(camera, Self::hydra_lobe_pos(boss, i));
+                            let lp = self.camera_project(Self::hydra_lobe_pos(boss, i));
                             let [r, g, b] = HYDRA_LOBE_COLORS[i];
                             self.circle_buf.push(CircleInstance {
                                 x: lp.x,
@@ -921,7 +920,7 @@ impl Game {
                                 boss.pos,
                                 Vec2::new(a.cos(), a.sin()) * LATTICE_SPOKE_LENGTH,
                             );
-                            let end_s = nearest_globe_pos(camera, end_w);
+                            let end_s = self.camera_project(end_w);
                             let disabled = boss.spoke_disabled[i] > 0.0;
                             self.beam_buf.push(BeamInstance {
                                 x0: pos.x,
@@ -936,7 +935,7 @@ impl Game {
                                 glow: if disabled { 0.4 } else { 2.8 },
                             });
                             if !disabled {
-                                let rp = nearest_globe_pos(camera, Self::lattice_relay_pos(boss, i));
+                                let rp = self.camera_project(Self::lattice_relay_pos(boss, i));
                                 self.circle_buf.push(CircleInstance {
                                     x: rp.x,
                                     y: rp.y,
@@ -991,8 +990,7 @@ impl Game {
                     if boss.state == BossState::Active && !stunned {
                         // 2 translucent Mirror Decoys orbiting the Sovereign!
                         for &da in &boss.decoy_angles {
-                            let dp = nearest_globe_pos(
-                                camera,
+                            let dp = self.camera_project(
                                 tangent_endpoint_on_globe(
                                     boss.pos,
                                     Vec2::new(da.cos(), da.sin()) * SOVEREIGN_DECOY_ORBIT,
@@ -1012,8 +1010,7 @@ impl Game {
                         }
                         // Visible boss sniper lock sightline while charging!
                         if boss.aim_charge > 0.01 {
-                            let aim_end = nearest_globe_pos(
-                                camera,
+                            let aim_end = self.camera_project(
                                 tangent_endpoint_on_globe(boss.pos, boss.aim_dir * 520.0),
                             );
                             self.beam_buf.push(BeamInstance {
@@ -1072,8 +1069,7 @@ impl Game {
                             // Solar Flare scorching corridors!
                             for i in 0..3 {
                                 let a = boss.spoke_angle + (i as f32) * std::f32::consts::TAU / 3.0;
-                                let end_s = nearest_globe_pos(
-                                    camera,
+                                let end_s = self.camera_project(
                                     tangent_endpoint_on_globe(boss.pos, Vec2::new(a.cos(), a.sin()) * 290.0),
                                 );
                                 self.beam_buf.push(BeamInstance {
@@ -1095,7 +1091,7 @@ impl Game {
                                 if !alive {
                                     continue;
                                 }
-                                let lp = nearest_globe_pos(camera, lp_w);
+                                let lp = self.camera_project(lp_w);
                                 self.circle_buf.push(CircleInstance {
                                     x: lp.x,
                                     y: lp.y,
@@ -1131,7 +1127,7 @@ impl Game {
                 && (self.optical_stacks >= 3
                     || matches!(boss.kind, BossKind::Sentinel | BossKind::VoidPrism))
             {
-                let wp = nearest_globe_pos(camera, Self::boss_weakpoint_pos(boss));
+                let wp = self.camera_project(Self::boss_weakpoint_pos(boss));
                 self.circle_buf.push(CircleInstance {
                     x: wp.x,
                     y: wp.y,
@@ -1160,7 +1156,7 @@ impl Game {
 
         // Void shockwaves — crisp expanding violet wave rings.
         for sw in &self.void_shockwaves {
-            let sw_pos = nearest_globe_pos(camera, sw.pos);
+            let sw_pos = self.camera_project(sw.pos);
             let r = sw.current_radius();
             let fade = (1.0 - sw.life / sw.max_life).clamp(0.0, 1.0);
             self.circle_buf.push(CircleInstance {
@@ -1191,7 +1187,7 @@ impl Game {
 
         // VoidShells — descending dark crystalline orbs with crisp telegraph rings.
         for s in &self.void_shells {
-            let pos = nearest_globe_pos(camera, s.target);
+            let pos = self.camera_project(s.target);
             let t = 1.0 - s.altitude;
             let visual_r = s.radius * (3.5 - t * 2.5);
             self.circle_buf.push(CircleInstance {
@@ -1222,7 +1218,7 @@ impl Game {
         let mut drawn_weavers: Vec<(u32, Vec2)> = Vec::new();
         for e in &self.enemies {
             if e.kind == EnemyKind::Weaver && e.link_id > 0 {
-                let p = nearest_globe_pos(camera, e.pos);
+                let p = self.camera_project(e.pos);
                 if let Some((_, other)) = drawn_weavers.iter().find(|(id, _)| *id == e.link_id) {
                     if (*other - p).length() < 320.0 {
                         self.beam_buf.push(BeamInstance {
@@ -1247,7 +1243,7 @@ impl Game {
         // Enemies — distinct geometric SDF silhouettes by combat role.
         let hit_set: Vec<Vec2> = self.hit_flash_positions.clone();
         for e in &self.enemies {
-            let pos = nearest_globe_pos(camera, e.pos);
+            let pos = self.camera_project(e.pos);
             let is_hit = hit_set.iter().any(|h| globe_distance(*h, e.pos) < 1.0);
             let body_shape = if e.mini_boss.is_some() {
                 SHAPE_STAR
@@ -1279,7 +1275,7 @@ impl Game {
                     shape: SHAPE_RING,
                 });
             } else if e.kind == EnemyKind::Stalker && e.state == EnemyState::Blinking {
-                let dest = nearest_globe_pos(camera, e.charge_dir);
+                let dest = self.camera_project(e.charge_dir);
                 self.circle_buf.push(CircleInstance {
                     x: dest.x,
                     y: dest.y,
@@ -1293,7 +1289,10 @@ impl Game {
                 });
             } else if e.kind == EnemyKind::Reflector && e.shield_broken_timer <= 0.0 {
                 // Gleaming front mirror shield arc + glowing amber dorsal weakpoint!
-                let fwd = e.charge_dir.normalize_or_zero();
+                let fwd = self
+                    .player_frame
+                    .transport_from_pos(e.pos, e.charge_dir)
+                    .normalize_or_zero();
                 let sp = pos + fwd * (e.radius * 0.92);
                 self.circle_buf.push(CircleInstance {
                     x: sp.x,
@@ -1473,7 +1472,7 @@ impl Game {
 
         // Radiance gems — unmistakable rotating faceted emerald/sapphire/gold crystals!
         for g in &self.gems {
-            let pos = nearest_globe_pos(camera, g.pos);
+            let pos = self.camera_project(g.pos);
             let pulse = 1.0 + (g.life * 7.5).sin() * 0.22;
             let fade = if g.life > GEM_LIFETIME - 2.0 {
                 (GEM_LIFETIME - g.life) / 2.0
@@ -1517,7 +1516,7 @@ impl Game {
 
         // Particles.
         for p in &self.particles {
-            let pos = nearest_globe_pos(camera, p.pos);
+            let pos = self.camera_project(p.pos);
             let t = 1.0 - (p.life / p.max_life);
             self.circle_buf.push(CircleInstance {
                 x: pos.x,
@@ -1532,10 +1531,9 @@ impl Game {
             });
         }
 
-        // Beams — enhanced visuals: glow varies with remaining life, chromatic split,
-        // lens thickness, echo tint, inner core overlay.
-        let chromatic_lvl = self.inventory.level(ShardKind::Chromatic);
-        let lens_lvl = self.inventory.level(ShardKind::Lens);
+        // Beams — glow varies with remaining life, echo tint, inner core overlay.
+        // Physical Chromatic RGB splitting and Lens thickness scaling are already baked
+        // into each Beam at fire time (do not double-apply them here).
         let cascade_lvl = self.inventory.level(ShardKind::Cascade);
         let diffract_lvl = self.inventory.level(ShardKind::Diffract);
         let interference_lvl = self.inventory.level(ShardKind::Interference);
@@ -1547,8 +1545,8 @@ impl Game {
         for b in &self.beams {
             let life_frac = b.life / b.max_life; // 0 = just spawned, 1 = expired
             let t = 1.0 - life_frac;
-            let start = nearest_globe_pos(camera, b.start);
-            let end = nearest_globe_pos(camera, b.end);
+            let start = self.camera_project(b.start);
+            let end = self.camera_project(b.end);
 
             // Echo: orange tint. Otherwise apply shard-specific color accents.
             let (mut beam_r, mut beam_g, mut beam_b, alpha_scale) = if b.is_echo {
@@ -1579,64 +1577,19 @@ impl Game {
             // Glow varies with remaining lifetime + drama-shard boost.
             let glow = (2.5 + life_frac * 1.5) * t * drama_glow;
 
-            // Lens shard: visual thickness scales with level.
-            let vis_thick = if lens_lvl > 0 {
-                b.thickness * (1.0 + lens_lvl as f32 * 0.25)
-            } else {
-                b.thickness
-            };
-
-            // Chromatic shard: split into 3 sub-beams (R/G/B offsets).
-            if chromatic_lvl > 0 && !b.is_echo {
-                let delta = end - start;
-                let len = delta.length();
-                if len > 1.0 {
-                    let beam_perp = Vec2::new(-delta.y, delta.x) / len;
-                    let sub_colors: [[f32; 3]; 3] = [
-                        [1.0, 0.2, 0.15],
-                        [0.2, 1.0, 0.25],
-                        [0.15, 0.4, 1.0],
-                    ];
-                    let offsets = [-0.06_f32, 0.0, 0.06];
-                    for ci in 0..3 {
-                        let ang_off = offsets[ci];
-                        let rot_cos = ang_off.cos();
-                        let rot_sin = ang_off.sin();
-                        let rotated = Vec2::new(
-                            delta.x * rot_cos - delta.y * rot_sin,
-                            delta.x * rot_sin + delta.y * rot_cos,
-                        );
-                        let sub_end = start + rotated;
-                        let lateral = beam_perp * (ci as f32 - 1.0) * vis_thick * 0.3;
-                        self.beam_buf.push(BeamInstance {
-                            x0: start.x + lateral.x,
-                            y0: start.y + lateral.y,
-                            x1: sub_end.x + lateral.x,
-                            y1: sub_end.y + lateral.y,
-                            thickness: vis_thick * 0.7,
-                            r: sub_colors[ci][0],
-                            g: sub_colors[ci][1],
-                            b: sub_colors[ci][2],
-                            a: t * alpha_scale * 0.85,
-                            glow: glow * 0.9,
-                        });
-                    }
-                }
-            } else {
-                // Standard beam.
-                self.beam_buf.push(BeamInstance {
-                    x0: start.x,
-                    y0: start.y,
-                    x1: end.x,
-                    y1: end.y,
-                    thickness: vis_thick,
-                    r: beam_r,
-                    g: beam_g,
-                    b: beam_b,
-                    a: t * alpha_scale,
-                    glow,
-                });
-            }
+            // Standard beam using exact simulation thickness and true optical/chromatic color.
+            self.beam_buf.push(BeamInstance {
+                x0: start.x,
+                y0: start.y,
+                x1: end.x,
+                y1: end.y,
+                thickness: b.thickness,
+                r: beam_r,
+                g: beam_g,
+                b: beam_b,
+                a: t * alpha_scale,
+                glow,
+            });
 
             // Inner luminous filament — carries shard hue instead of flat pure white blowout.
             self.beam_buf.push(BeamInstance {
@@ -1655,7 +1608,7 @@ impl Game {
 
         // Projectiles — bright magenta energy shards.
         for p in &self.projectiles {
-            let pos = nearest_globe_pos(camera, p.pos);
+            let pos = self.camera_project(p.pos);
             self.circle_buf.push(CircleInstance {
                 x: pos.x,
                 y: pos.y,
@@ -1671,7 +1624,7 @@ impl Game {
 
         // Crystals — beveled translucent teal prism obstacles.
         for c in &self.crystals {
-            let pos = nearest_globe_pos(camera, c.pos);
+            let pos = self.camera_project(c.pos);
             self.circle_buf.push(CircleInstance {
                 x: pos.x,
                 y: pos.y,
