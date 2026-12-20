@@ -5,6 +5,7 @@
 //! internals encapsulated behind the crate's public `Game` API.
 
 mod aim;
+mod anomaly;
 mod boss;
 mod combat;
 mod constants;
@@ -12,6 +13,7 @@ mod enemies;
 mod swarms;
 mod fusion;
 mod globe;
+mod loot;
 mod progression;
 mod render;
 mod rush;
@@ -116,6 +118,7 @@ pub struct Game {
     projectiles: Vec<Projectile>,
     crystals: Vec<Crystal>,
     boss: Option<Boss>,
+    boss_trial: Option<boss::challenge::Trial>,
 
     input: Vec2,
     player_vel: Vec2,
@@ -124,6 +127,7 @@ pub struct Game {
     overdrive_input: bool,
     prism_core: PrismCore,
     seed: u32,
+    anomaly: anomaly::State,
     rng: Rng,
 
     fire_timer: f32,
@@ -140,6 +144,7 @@ pub struct Game {
     // Progression.
     inventory: Inventory,
     fusion: fusion::FusionState,
+    loot: loot::Loot,
     cascade_rays: usize,
     xp: u32,
     rank: u32,
@@ -330,6 +335,7 @@ impl Game {
             projectiles: Vec::with_capacity(64),
             crystals: Vec::new(),
             boss: None,
+            boss_trial: None,
             input: Vec2::ZERO,
             player_vel: Vec2::ZERO,
             jump_timer: 0.0,
@@ -337,6 +343,7 @@ impl Game {
             overdrive_input: false,
             prism_core: PrismCore::SniperLens,
             seed,
+            anomaly: anomaly::State::default(),
             rng: Rng::new(seed),
             fire_timer: 0.0,
             camera: Vec2::ZERO,
@@ -348,6 +355,7 @@ impl Game {
             crystal_spawn_timer: CRYSTAL_SPAWN_INTERVAL,
             inventory: Inventory::default(),
             fusion: fusion::FusionState::default(),
+            loot: loot::Loot::default(),
             cascade_rays: 0,
             xp: 0,
             rank: 0,
@@ -741,7 +749,8 @@ impl Game {
         let optical = 1.0 + self.optical_stacks as f32 * 0.05;
         let overclock = 1.0 + self.overclock_dmg_stacks as f32 * 0.12;
         let surge = 1.0 + self.surge_damage_bonus_pct() as f32 * 0.01;
-        optical * overclock * surge
+        let glass = if self.has_artifact(loot::Artifact::BlackGlass) { 2.6 } else { 1.0 };
+        optical * overclock * surge * glass
     }
 
     pub fn global_crit_chance(&self) -> f32 {
@@ -800,7 +809,7 @@ impl Game {
     }
 
     pub fn banish_charges(&self) -> u32 {
-        self.banish_charges
+        if self.bonus_hand() { 0 } else { self.banish_charges }
     }
 
     pub fn relic_chest_active(&self) -> bool {
@@ -1108,7 +1117,7 @@ impl Game {
     }
 
     pub fn reroll_charges(&self) -> u32 {
-        self.reroll_charges
+        if self.bonus_hand() { 0 } else { self.reroll_charges }
     }
 
     // Run telemetry accessors.

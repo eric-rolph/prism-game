@@ -178,20 +178,25 @@ impl Game {
             self.total_damage_dealt += enemy.hp;
             enemy.hp = 0.0; // let the regular death pass handle XP and cascades
         }
+        let locked = self.boss_core_locked();
         if let Some(boss) = self.boss.as_mut().filter(|b| b.state == BossState::Active) {
             self.beams.push(bolt(nodes[2], boss.pos));
-            let before = boss.hp;
-            let hit = boss.max_hp * 0.25;
-            if boss.kind == BossKind::Hydra {
-                for lobe in &mut boss.lobe_hp {
-                    *lobe = (*lobe - hit / 3.0).max(0.0);
-                }
-                boss.hp = boss.lobe_hp.iter().sum();
-            } else {
-                boss.hp = (boss.hp - hit).max(0.0);
-            }
-            self.total_damage_dealt += (before - boss.hp).max(0.0);
+            // Completing the route still buys breathing room during a seal.
             boss.stun_timer = boss.stun_timer.max(1.0);
+            if !locked {
+                let before = boss.hp;
+                let hit = boss.max_hp * 0.25;
+                if boss.kind == BossKind::Hydra {
+                    for lobe in &mut boss.lobe_hp {
+                        *lobe = (*lobe - hit / 3.0).max(0.0);
+                    }
+                    boss.hp = boss.lobe_hp.iter().sum();
+                } else {
+                    boss.hp = (boss.hp - hit).max(0.0);
+                }
+                let applied = (before - boss.hp).max(0.0);
+                self.credit_boss_damage(applied);
+            }
         }
         self.pulses.push(InterferencePulse {
             pos: self.player.pos,

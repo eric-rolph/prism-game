@@ -1,5 +1,12 @@
 # Prism Development Roadmap
 
+## December 2026 ascensions
+
+- Six seeded rules change how movement, kills and pickups feed combat. The [run guide](../README.md#find-your-runs-rule) explains how to trigger each one.
+- Each of the four fusions can take one of two [ascensions](../README.md#choose-an-ascension) or trade the choice for an artifact. Five bonus vaults offer eight rare artifacts and four mythics across a run.
+- All six bosses test positioning with seals. Damage stops at the next seal even when a build can erase the whole health bar in one hit.
+- In human playtests, compare first-seal misses on touch and keyboard, the frequency of artifact trades and which forms players choose to pair. Check that the mint rings stay readable when all four weapons fire at once.
+
 ## December 2026 combat update
 
 - All modes have four stackable fusion weapons. The [recipe guide](../README.md#build-a-fusion) covers tiers, pairing effects and pinned drafts. Classic and Daily Momentum now add 16% speed per level. Rush keeps 12%.

@@ -274,6 +274,7 @@ impl Game {
                 if counter {
                     if let Some(escort) = self.enemies.last_mut() {
                         escort.hp *= 1.65;
+                        escort.spawn_hp = escort.hp;
                         escort.speed *= 1.2;
                     }
                 }
@@ -288,13 +289,15 @@ impl Game {
                 1 => [1.0, 0.34, 0.55],
                 _ => [1.0, 0.45, 0.31],
             };
+            let hp = 32.0 + 58.0 * pressure;
             self.enemies.push(Enemy {
                 pos,
                 kind: EnemyKind::Drone,
                 state: EnemyState::Formation { bank },
                 state_timer: 0.0,
                 radius: 8.0,
-                hp: 32.0 + 58.0 * pressure,
+                hp,
+                spawn_hp: hp,
                 speed,
                 charge_dir: dir * speed,
                 color,

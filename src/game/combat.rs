@@ -200,6 +200,7 @@ impl Game {
                                     pos: nearest_globe_pos(origin, lp),
                                     radius: HYDRA_LOBE_RADIUS,
                                     hp: boss.lobe_hp[i],
+                                    spawn_hp: boss.lobe_hp[i],
                                     speed: 0.0,
                                     kind: EnemyKind::Brute,
                                     state: EnemyState::Drifting,
@@ -227,6 +228,7 @@ impl Game {
                             pos: nearest_globe_pos(origin, boss.pos),
                             radius: boss.radius,
                             hp: boss.hp,
+                            spawn_hp: boss.hp,
                             speed: 0.0,
                             kind: EnemyKind::Brute,
                             state: EnemyState::Drifting,
@@ -747,7 +749,6 @@ impl Game {
                             if let Some((shield_pos, shield_broken)) =
                                 self.damage_sentinel_shield(shield_idx, shield_dmg)
                             {
-                                self.total_damage_dealt += shield_dmg;
                                 self.push_popup(hit_pos, shield_dmg, POPUP_CRIT);
                                 siphon_units += ray.energy_frac;
                                 if ray.allow_diffract && diffract > 0 {
@@ -987,7 +988,6 @@ impl Game {
                         &mut hit_hydra_lobes,
                         ray.skip_sentinel_shield,
                     ) {
-                        self.total_damage_dealt += boss_beam_dmg;
                         self.push_popup(impact, boss_beam_dmg, POPUP_CRIT);
                         siphon_units += ray.energy_frac;
                         if ray.allow_diffract && diffract > 0 {
@@ -1125,6 +1125,7 @@ impl Game {
         link_id: u32,
     ) {
         self.kills_total += 1;
+        self.artifact_kill(pos);
         let kind_idx = (kind as usize).min(ENEMY_KIND_COUNT - 1);
         self.kills_by_kind[kind_idx] = self.kills_by_kind[kind_idx].saturating_add(1);
         self.audio_kill_count += 1;
@@ -1230,6 +1231,7 @@ impl Game {
                     pos: spawn_pos,
                     radius: 6.0,
                     hp: 40.0,
+                    spawn_hp: 40.0,
                     speed: 90.0,
                     kind: EnemyKind::Drone,
                     state: EnemyState::Drifting,
@@ -1386,28 +1388,35 @@ impl Game {
 
     fn fire_kaleidoscope_burst(&mut self, origin: Vec2) {
         let base_angle = self.rng.angle();
-        for i in 0..KALEIDOSCOPE_BEAMS {
+        // The spokes share one tangent plane. Project each target once, even
+        // when an afterimage or a second prism fires from a different origin.
+        let offsets: [Vec2; KALEIDOSCOPE_BEAMS] = std::array::from_fn(|i| {
             let a = base_angle + i as f32 * std::f32::consts::TAU / KALEIDOSCOPE_BEAMS as f32;
-            let dir = Vec2::new(a.cos(), a.sin());
-            let end = tangent_endpoint_on_globe(origin, dir * KALEIDOSCOPE_REACH);
+            Vec2::from_angle(a) * KALEIDOSCOPE_REACH
+        });
+        let frame = GlobeFrame::from_pos(origin);
+        let half = KALEIDOSCOPE_THICKNESS * 0.5;
+        for e in &mut self.enemies {
+            if e.hp <= 0.0 { continue; }
+            let local = frame.delta_to(e.pos);
+            if local.length_squared() > (KALEIDOSCOPE_REACH + half + e.radius).powi(2) {
+                continue;
+            }
+            for &end in &offsets {
+                if capsule_circle_intersect(Vec2::ZERO, end, half, local, e.radius) {
+                    self.total_damage_dealt += KALEIDOSCOPE_DAMAGE.min(e.hp);
+                    e.hp -= KALEIDOSCOPE_DAMAGE;
+                    if e.hp <= 0.0 { break; }
+                }
+            }
+        }
+        for (i, offset) in offsets.into_iter().enumerate() {
+            let end = frame.endpoint(offset);
             let color: [f32; 3] = match i % 3 {
                 0 => [0.5, 1.0, 0.92],
                 1 => [1.0, 0.45, 0.92],
                 _ => [1.0, 0.95, 0.45],
             };
-            for e in &mut self.enemies {
-                if e.hp > 0.0
-                    && capsule_circle_intersect_globe(
-                        origin,
-                        end,
-                        KALEIDOSCOPE_THICKNESS * 0.5,
-                        e.pos,
-                        e.radius,
-                    )
-                {
-                    e.hp -= KALEIDOSCOPE_DAMAGE;
-                }
-            }
             self.damage_boss_with_secondary_beam(
                 origin,
                 end,
