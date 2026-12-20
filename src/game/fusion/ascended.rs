@@ -27,6 +27,7 @@ impl Game {
         slow: f32,
         shatter: bool,
     ) {
+        self.gpu_swarm.cut(start, end, radius, damage);
         self.ensure_spatial_grid();
         let p = nearest_globe_delta(self.player.pos, start);
         let q = nearest_globe_delta(self.player.pos, end);
@@ -116,6 +117,10 @@ impl Game {
             if b.state == BossState::Active && b.hp > 0.0 && p.length_squared() <= reach * reach {
                 targets[sector(p)] = Some(b.pos);
             }
+        }
+        if targets.iter().all(Option::is_none) {
+            targets[0] = self.gpu_swarm.target(self.time)
+                .filter(|p| globe_distance(self.player.pos, *p) <= reach);
         }
         let a = &mut self.fusion.attacks;
         if targets.iter().all(Option::is_none) {
@@ -237,7 +242,8 @@ impl Game {
         let radius = 140.0 + 30.0 * level + 100.0 * (2 - a.pulses_left) as f32;
         let damage = (272.0 + 146.0 * level) * self.fusion_power();
         let center = self.player.pos;
-        self.damage_area(center, radius, damage, 0.0, 0.48, 0.48);
+        self.gpu_swarm.white_hole(center, radius, damage);
+        self.damage_area_tactical(center, radius, damage, 0.0, 0.48, 0.48);
         // Evaluate the outward impulse in each target's tangent frame so
         // crossing a pole cannot invert the wave or break formation headings.
         self.spatial.query_circle(Vec2::ZERO, radius, |i| {

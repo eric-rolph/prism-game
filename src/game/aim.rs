@@ -532,6 +532,7 @@ impl Game {
             for i in 0..spokes {
                 let a = self.time * 1.7 + (i as f32) * std::f32::consts::TAU / spokes as f32;
                 let end = tangent_endpoint_on_globe(pos, Vec2::new(a.cos(), a.sin()) * reach);
+                self.gpu_swarm.cut(pos, end, 6.0, spoke_dmg);
                 self.beams.push(Beam {
                     start: pos,
                     end,
@@ -588,6 +589,7 @@ impl Game {
                 self.total_damage_dealt += arc_dmg;
                 self.hit_flash_positions.push(epos);
                 self.push_popup(epos, arc_dmg, POPUP_CRIT);
+                self.gpu_swarm.cut(cur, epos, 1.5, arc_dmg);
                 self.beams.push(Beam {
                     start: cur,
                     end: epos,
@@ -1083,6 +1085,7 @@ impl Game {
         for (beam_i, &bdir) in dirs.iter().enumerate() {
             let end = tangent_endpoint_on_globe(self.player.pos, bdir * reach);
             let b_dmg = if beam_i == 0 { damage } else { damage * 0.65 };
+            self.gpu_swarm.cut(self.player.pos, end, 9.0 + lens_lvl * 1.4, b_dmg);
             self.beams.push(Beam {
                 start: self.player.pos,
                 end,
@@ -1178,6 +1181,7 @@ impl Game {
                     self.total_damage_dealt += r_dmg;
                     self.hit_flash_positions.push(epos);
                     self.push_popup(epos, r_dmg, POPUP_CRIT);
+                    self.gpu_swarm.cut(cur, epos, 1.7, r_dmg);
                     self.beams.push(Beam {
                         start: cur,
                         end: epos,
@@ -1366,6 +1370,7 @@ impl Game {
                     self.total_damage_dealt += blast_dmg * 0.95;
                     self.hit_flash_positions.push(epos);
                     self.push_popup(epos, blast_dmg * 0.95, POPUP_CRIT);
+                    self.gpu_swarm.cut(cur, epos, 1.6, blast_dmg * 0.95);
                     self.beams.push(Beam {
                         start: cur,
                         end: epos,

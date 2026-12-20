@@ -18,6 +18,9 @@ const BURST_TIERS = [
   { kills: 25, word: 'VAPORIZED', color: '#ff97ed' },
   { kills: 50, word: 'ANNIHILATED', color: '#ff935f' },
   { kills: 100, word: 'OBLITERATED', color: '#ffe270' },
+  { kills: 1000, word: 'SUPERNOVA', color: '#ff93da' },
+  { kills: 10000, word: 'EXTINCTION', color: '#7efaff' },
+  { kills: 100000, word: 'SINGULARITY', color: '#ffe69d' },
 ];
 
 // The last result lingers while the next burst builds toward its first threshold.
@@ -197,7 +200,7 @@ export class OverlayRenderer {
     ctx.translate(x, y);
     ctx.scale(scale, scale);
     ctx.transform(1, -.032, -.15, 1, 0, 0);
-    const count = String(Math.round(b.displayed));
+    const count = Math.round(b.displayed).toLocaleString('en-US');
     const face = `700 43px ${DISPLAY_FACE}`;
     ctx.font = face;
     const numberWidth = ctx.measureText(count).width;

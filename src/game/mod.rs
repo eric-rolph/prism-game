@@ -15,6 +15,7 @@ mod swarms;
 mod fusion;
 mod fleet;
 mod globe;
+mod gpu_swarm;
 mod loot;
 mod progression;
 mod render;
@@ -115,6 +116,7 @@ pub struct Game {
     fleet: fleet::Fleet,
     crossfire: crossfire::Crossfire,
     swarms: swarms::SwarmDirector,
+    gpu_swarm: gpu_swarm::Swarm,
     beams: Vec<Beam>,
     particles: Vec<Particle>,
     halos: Vec<Halo>,
@@ -337,6 +339,7 @@ impl Game {
             fleet: fleet::Fleet::default(),
             crossfire: crossfire::Crossfire::default(),
             swarms: swarms::SwarmDirector::default(),
+            gpu_swarm: gpu_swarm::Swarm::default(),
             aura_normals: Vec::new(),
             beams: Vec::with_capacity(256),
             particles: Vec::with_capacity(1024),

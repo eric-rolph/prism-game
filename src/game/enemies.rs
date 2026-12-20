@@ -802,6 +802,7 @@ impl Game {
         enemy.into_iter()
             .chain(self.local_boss_targets(frame).into_iter().flatten())
             .min_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))
+            .or_else(|| self.gpu_swarm.target(self.time).map(|p| frame.delta_to(p)))
             .map(|delta| origin + delta)
     }
 

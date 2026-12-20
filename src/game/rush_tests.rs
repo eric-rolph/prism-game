@@ -23,6 +23,20 @@ fn arrive(g: &mut Game, node: usize) {
 }
 
 #[test]
+fn route_discharge_clears_the_independent_swarm_once() {
+    let mut g = rush();
+    g.set_swarm_active(true);
+    open_route(&mut g);
+    let discharge = |g: &Game| g.swarm_attacks().iter().filter(|a| a[4] == 1000.0 && a[5] == f32::MAX).count();
+    for step in 0..3 {
+        arrive(&mut g, step);
+        assert_eq!(discharge(&g), usize::from(step == 2));
+    }
+    g.update(DT);
+    assert_eq!(discharge(&g), 0);
+}
+
+#[test]
 fn routes_are_ordered_reward_one_discharge_and_refund_dash() {
     let mut g = rush();
     open_route(&mut g);

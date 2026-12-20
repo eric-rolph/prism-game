@@ -208,6 +208,7 @@ impl Game {
             let offset = dir * reach;
             let end = tangent_endpoint_on_globe(pos, offset);
             let thickness = 1.8 + arc_level as f32 * 0.12;
+            self.gpu_swarm.cut(pos, end, thickness * 0.5, damage);
             self.ensure_spatial_grid();
             combat::visit_disk(&self.spatial, self.player.pos, pos, reach + thickness * 0.5, |idx, p| {
                 let e = &mut self.enemies[idx];
@@ -334,12 +335,14 @@ impl Game {
                     cascade_origins.push(e.pos);
                 }
             }
+            let thickness = ARC_BEAM_THICKNESS + level as f32 * 0.18;
+            self.gpu_swarm.cut(*start, *end, thickness * 0.5, damage);
             self.beams.push(Beam {
                 start: *start,
                 end: *end,
                 life: 0.0,
                 max_life: ARC_BEAM_LIFETIME,
-                thickness: ARC_BEAM_THICKNESS + level as f32 * 0.18,
+                thickness,
                 color: if static_freeze {
                     [0.58, 0.95, 1.0]
                 } else {

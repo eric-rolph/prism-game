@@ -29,6 +29,7 @@ impl Game {
     }
 
     pub fn update(&mut self, raw_dt: f32) {
+        self.gpu_swarm.begin_tick(self.time >= 600.0 && !self.is_rush());
         self.audio_beam_count = 0;
         self.audio_kill_count = 0;
         self.audio_gem_count = 0;
@@ -44,7 +45,12 @@ impl Game {
         }
 
         self.sync_player_frame_from_pos();
+        let previous = self.player_frame;
+        self.advance_world(raw_dt);
+        self.gpu_swarm.finish_tick(previous, self.player_frame);
+    }
 
+    fn advance_world(&mut self, raw_dt: f32) {
         // RMB / Q Dead-Eye Overdrive trigger (when 100% charged; falls back cleanly to Dash otherwise).
         if self.overdrive_input {
             self.overdrive_input = false;
@@ -133,6 +139,7 @@ impl Game {
                 * core_slice_mult
                 * self.global_damage_mult();
             let slice_thick = 10.0 + phase_lvl * 2.2;
+            self.gpu_swarm.cut(seg_start, seg_end, slice_thick, slice_dmg);
             self.beams.push(Beam {
                 start: seg_start,
                 end: seg_end,
@@ -968,6 +975,7 @@ impl Game {
             }
         }
 
+        self.resolve_swarm_contact();
         // Player death check (early, before beams fire).
         if self.player.hp <= 0.0 && !self.phoenix_rescue() {
             self.finish_player_death();
@@ -1085,6 +1093,7 @@ impl Game {
         }
         let halo_dps = HALO_DPS * global_aura_dmg;
         for (hpos, hsize) in &halo_snapshots {
+            self.gpu_swarm.cut(*hpos, *hpos, *hsize, halo_dps * dt);
             let normal = globe_normal(*hpos);
             for (e, (n, _)) in self.enemies.iter_mut().zip(&self.aura_normals) {
                 if within_arc(n.distance_squared(normal), hsize + e.radius) {
@@ -1155,6 +1164,7 @@ impl Game {
             self.player.barrier_hp =
                 (self.player.barrier_hp + barrier_regen * dt).min(self.player.barrier_max);
             // Contact damage to enemies within barrier radius.
+            self.gpu_swarm.cut(self.player.pos, self.player.pos, BARRIER_RADIUS, barrier_dps * dt);
             for (e, (n, _)) in self.enemies.iter_mut().zip(&self.aura_normals) {
                 let reach = BARRIER_RADIUS + e.radius;
                 if within_arc(n.distance_squared(self.player_frame.normal), reach) {
@@ -1269,6 +1279,7 @@ impl Game {
                 * kind_damage_mult
                 * damage_multiplier
                 * global_aura_dmg;
+            self.gpu_swarm.ring(ppos, prev_r - ring_thickness, curr_r + ring_thickness, pulse_damage * dt);
             let pulse_pull = match kind {
                 PulseKind::Interference => gravity_pull,
                 PulseKind::Mine => gravity_pull.map(|pull| pull * 1.35),
@@ -1400,6 +1411,8 @@ impl Game {
                 g.life < GEM_LIFETIME
             }
         });
+        let swarm_xp = self.gpu_swarm.take_xp(dt);
+        self.xp += swarm_xp;
         if collected_xp > 0 {
             let xp_mult = 1.0 + self.optical_stacks as f32 * 0.02;
             let gained = ((collected_xp as f32) * xp_mult).round().max(collected_xp as f32) as u32;
@@ -1407,6 +1420,8 @@ impl Game {
             self.gems_collected += collected_count;
             self.artifact_gems(collected_count);
             self.audio_gem_count += collected_count;
+        }
+        if collected_xp > 0 || swarm_xp > 0 {
             self.check_for_level_up();
         }
 

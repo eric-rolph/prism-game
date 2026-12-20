@@ -106,6 +106,8 @@ impl Game {
         self.ensure_spatial_grid();
         let local = nearest_globe_delta(self.player.pos, from);
         let reach = (self.screen_size.y * 0.64).clamp(365.0, 610.0);
+        let swarm = || self.gpu_swarm.target(self.time)
+            .filter(|p| (skip..reach).contains(&globe_distance(from, *p)));
         let boss = || {
             self.boss
                 .as_ref()
@@ -120,7 +122,7 @@ impl Game {
             return self.spatial.nearest(local, |i| {
                 let d = self.spatial.local_pos(i).distance_squared(local);
                 self.enemies[i].hp > 0.0 && d >= skip * skip && d <= reach * reach
-            }).map(|i| self.enemies[i].pos).or_else(boss);
+            }).map(|i| self.enemies[i].pos).or_else(boss).or_else(swarm);
         }
 
         let mut sectors = [None; 12];
@@ -157,7 +159,7 @@ impl Game {
                 score = value;
             }
         }
-        selection.or_else(boss)
+        selection.or_else(boss).or_else(swarm)
     }
 
     fn fusion_power(&self) -> f32 {
@@ -410,6 +412,7 @@ impl Game {
     }
 
     fn pull_well(&mut self, well: Impact, step: f32, level: f32) {
+        self.gpu_swarm.well(well.pos, well.radius);
         // Integrate an inward and a tangential component, with a softer core.
         // The local tangent is evaluated at each enemy so it works over poles.
         let mut moved = false;

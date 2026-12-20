@@ -3,6 +3,19 @@ use super::*;
 const DT: f32 = 1.0 / 60.0;
 
 #[test]
+fn independent_front_caps_only_late_tactical_formations_in_long_runs() {
+    let mut g = Game::new(1440.0, 810.0, 42);
+    let opening = g.formation_capacity();
+    g.set_swarm_active(true);
+    assert_eq!(g.formation_capacity(), opening);
+    g.time = 1200.0;
+    g.endless_mode = true;
+    assert_eq!(g.formation_capacity(), 1024);
+    g.set_swarm_active(false);
+    assert!(g.formation_capacity() > 4000);
+}
+
+#[test]
 fn opening_pincers_enter_in_view_with_two_sides_and_grace() {
     for (w, h) in [(1280.0, 720.0), (390.0, 844.0), (720.0, 320.0)] {
         let mut g = Game::new(w, h, 42);

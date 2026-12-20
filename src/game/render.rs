@@ -1575,7 +1575,10 @@ impl Game {
             + cascade_lvl as f32 * 0.18
             + diffract_lvl as f32 * 0.13
             + interference_lvl as f32 * 0.22;
-        for b in &self.beams {
+        // Keep the latest trails when multiple echo volleys overlap. Only
+        // thin the afterimages here, never the optical paths or damage.
+        let trails = &self.beams[self.beams.len().saturating_sub(2400)..];
+        for b in trails {
             let life_frac = b.life / b.max_life; // 0 = just spawned, 1 = expired
             let t = 1.0 - life_frac;
             let start = self.camera_project(b.start);
@@ -1625,6 +1628,9 @@ impl Game {
             });
 
             // Inner luminous filament — carries shard hue instead of flat pure white blowout.
+            if trails.len() > 1500 && b.thickness < 2.5 {
+                continue;
+            }
             self.beam_buf.push(BeamInstance {
                 x0: start.x,
                 y0: start.y,

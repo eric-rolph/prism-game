@@ -29,6 +29,23 @@ Rush gives you 15 chances to link a route. Sentinel, Hydra, and Void Prism arriv
 
 **Records** keeps five local scores for Rush and five for Classic and Daily together. Retry a saved seed with the original core. Previous daily seeds open in Classic. Rush uses the ghost roster for opponents and keeps its scores and duel results local.
 
+## Fight the swarm
+
+On a WebGPU-capable browser the orange **SWARM** counter tracks a second enemy population. Each fighter steers, takes damage and collides independently. Sweeping beams cut paths, Eventide pulls crowds into its well, and Cascade can ignite nearby fighters. The large burst counter includes both tactical and swarm kills. The run report lists swarm kills separately.
+
+Keep **FX** on **High** for maximum density. The director aims for 60 FPS and adjusts to frame times and queued GPU work. These are population targets across the area around the pilot, including fighters approaching from outside the viewport.
+
+| Run | 100,000 | 400,000 | 2,000,000 |
+| --- | ---: | ---: | ---: |
+| Rift Rush | 0:45 | 2:45 | Ends at 3:00 |
+| Classic or Daily | 1:30 | 13:00 | 20:00 in Endless |
+
+At 15:00 choose **Continue Endless** to keep your build. With enough headroom, the swarm keeps growing to three million by 25:00. **Balanced** caps the swarm at 100,000 and **Reduced** at 25,000. If WebGPU is unavailable, the WebGL2 game still runs with its tactical enemies, bosses and squad formations.
+
+Swarm breaches deal one shieldable hit per cooldown. XP rewards scale with the fraction of the swarm destroyed and average at most 1.5% of a level per second. A larger population cannot directly multiply your score or tactical streak.
+
+In WebGPU runs, Classic and Daily reserve up to 1,024 tactical formation slots alongside the swarm. From minute ten, large fans and echoes combine adjacent shots into wider, stronger rays. Refract concentrates its steering into two segments. This leaves room for superweapons and keeps the pilot visible when several volleys overlap.
+
 ## Survive the final stand
 
 [![An evolved build cutting through converging formations six seconds before the end of Rift Rush](docs/final-stand.jpg)](https://prism.ericrolph.workers.dev/)
@@ -155,7 +172,7 @@ Stars drift across a nebula that changes color as the run heats up. Each enemy f
 
 The HUD and run report count **foes** and **sprites** separately. A squad has one movement path, health pool and collision volume. The renderer expands a 32-byte squad record into a leader and wing ships with a single instanced point draw for the whole fleet. The fleet budget allows up to 320,000 ship and debris sprites per frame. Other effects add to the displayed sprite count. Beams are tracked separately.
 
-The renderer reduces wing detail if frame rate stays low, then restores it as frame rate recovers. Graphics quality also changes the number of wing ships. The simulation and hit areas stay the same across graphics settings.
+The renderer thins cosmetic wings as the independent swarm fills the arena or frame rate drops. This preserves the tactical leaders and their hit areas. The WebGPU simulation uses 32 bytes per actor in each of two buffers, allocated in steps as the population grows. Three million fighters need about 183 MiB for the two body buffers. Each tick uploads offensive attack shapes. A 12-byte asynchronous report carries kills, pilot contacts and a targeting candidate back to Rust. The run report counts confirmed kills through the latest packet.
 
 - With the development server running, open [the fleet benchmark](http://localhost:5173/bench/fleet.html). It renders a fixed 1440 × 810 scene at four densities. Times are medians of five 12-frame batches including readback, excluding game logic and HUD.
 - Run `cargo test --release crowded_arena -- --ignored --nocapture` for CPU update and draw-buffer timings with 2,048 high-health squads and a heavy beam build.

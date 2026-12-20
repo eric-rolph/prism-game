@@ -71,7 +71,8 @@ impl Game {
     // Whiteout, marks, Martyrdom and Cascade all scan for secondary hits.
     // A single frozen pack can trigger all of them on the same update.
     fn reserve_death_ray(&mut self) -> bool {
-        if self.cascade_rays >= Self::DEATH_RAY_BUDGET {
+        let limit = if self.gpu_swarm.compact() { 24 } else { Self::DEATH_RAY_BUDGET };
+        if self.cascade_rays >= limit {
             return false;
         }
         self.cascade_rays += 1;
@@ -109,6 +110,19 @@ impl Game {
     }
 
     pub(super) fn damage_area(
+        &mut self,
+        origin: Vec2,
+        radius: f32,
+        damage: f32,
+        impulse: f32,
+        slow_duration: f32,
+        boss_mult: f32,
+    ) -> u32 {
+        self.gpu_swarm.blast(origin, radius, damage);
+        self.damage_area_tactical(origin, radius, damage, impulse, slow_duration, boss_mult)
+    }
+
+    pub(super) fn damage_area_tactical(
         &mut self,
         origin: Vec2,
         radius: f32,
@@ -265,7 +279,12 @@ impl Game {
         } else {
             &self.spatial
         };
-        let salvo = crate::shards::compose_salvo_tracking(origin, target, &self.inventory, |p| {
+        // A full RGB fan can produce 96 × 12 homing segments per volley,
+        // plus six echoes and reflections. In late GPU runs use one bend
+        // per ray and share the first lock across every spoke at the origin.
+        let compact = self.gpu_swarm.compact();
+        let inventory = &self.inventory;
+        let nearest = |p: Vec2| {
             let local = p - origin;
             grid.nearest(local, |i| self.enemies[i].hp > 0.0)
                 .map(|i| grid.local_pos(i))
@@ -273,6 +292,10 @@ impl Game {
                 .chain(boss_targets.into_iter().flatten())
                 .min_by(|a, b| a.distance_squared(local).total_cmp(&b.distance_squared(local)))
                 .map(|delta| origin + delta)
+        };
+        let lock = (inventory.level(ShardKind::Refract) > 0).then(|| nearest(origin)).flatten();
+        let mut salvo = crate::shards::compose_salvo_tracking(origin, target, inventory, compact, |p| {
+            if p == origin { lock } else { nearest(p) }
         });
         if salvo.is_empty() {
             return false;
@@ -299,7 +322,22 @@ impl Game {
             siphon_units += self.trace_beam(&core, origin, is_echo);
         }
 
-        for req in &salvo {
+        // Fold adjacent spokes into wider, harder-hitting rays. Rotate the
+        // representative so repeated echoes cover every hue and direction.
+        let width = if compact {
+            salvo.len().div_ceil(if is_echo { 12 } else { 24 })
+        } else {
+            1
+        };
+        let phase = (self.time * 60.0) as usize + self.audio_beam_count as usize;
+        for (i, group) in salvo.chunks_mut(width).enumerate() {
+            let n = group.len();
+            let req = &mut group[(phase + i) % n];
+            if n > 1 {
+                let spread = (n as f32).sqrt();
+                req.thickness *= spread;
+                req.damage *= spread;
+            }
             siphon_units += self.trace_beam(req, origin, is_echo);
         }
 
@@ -425,7 +463,8 @@ impl Game {
         }
 
         const MAX_OPTICAL_DEPTH: u8 = 6;
-        const MAX_RAY_SEGMENTS_PER_FIRE: usize = 32;
+        let segment_limit = if self.gpu_swarm.compact() { 6 } else { 32 };
+        let spoke_limit = if self.gpu_swarm.compact() { 36 } else { Self::DIFFRACT_RAY_BUDGET };
 
         #[derive(Clone)]
         struct PendingRay {
@@ -492,7 +531,7 @@ impl Game {
             is_echo,
             depth: 0,
             energy_frac: 1.0,
-            allow_diffract: true,
+            allow_diffract: self.beam_scratch.diffracted < spoke_limit,
             skip_enemy: None,
             skip_sentinel_shield: None,
             inside_crystal: None,
@@ -512,7 +551,7 @@ impl Game {
             *n = globe_normal(c.pos);
         }
         while let Some(ray) = first.take().or_else(|| ray_queue.pop_front()) {
-            if total_segments_emitted >= MAX_RAY_SEGMENTS_PER_FIRE {
+            if total_segments_emitted >= segment_limit {
                 break;
             }
             let cap_half = ray.thickness * 0.5;
@@ -531,7 +570,7 @@ impl Game {
             let mut cur_dir = ray.dir;
 
             for step_idx in 0..ray.steps.len() {
-                if total_segments_emitted >= MAX_RAY_SEGMENTS_PER_FIRE {
+                if total_segments_emitted >= segment_limit {
                     break;
                 }
                 let (turn_cos, turn_sin, seg_len) = ray.steps[step_idx];
@@ -1073,6 +1112,7 @@ impl Game {
                 }
 
                 if end.length_squared() > 0.25 * 0.25 {
+                    self.gpu_swarm.ray(cur_pos, effective_end, cap_half, ray.damage * global_dmg);
                     self.beams.push(Beam {
                         start: cur_pos,
                         end: effective_end,
@@ -1124,7 +1164,7 @@ impl Game {
             [0.6, 1.0, 0.7]
         };
         for &impact in &impacts {
-            if self.beam_scratch.diffracted + diffract as usize > Self::DIFFRACT_RAY_BUDGET {
+            if self.beam_scratch.diffracted + diffract as usize > spoke_limit {
                 break;
             }
             self.beam_scratch.diffracted += diffract as usize;
@@ -1156,6 +1196,7 @@ impl Game {
             let frame = GlobeFrame::from_pos(impact);
             for &offset in spokes.iter() {
                 let end = frame.endpoint(offset);
+                self.gpu_swarm.ray(impact, end, half, DIFFRACT_MINI_DAMAGE);
                 self.damage_boss_with_secondary_beam(
                     impact,
                     end,
@@ -1352,6 +1393,7 @@ impl Game {
                 let a = base_a + offset;
                 let offset = Vec2::from_angle(a) * CASCADE_REACH;
                 let end = tangent_endpoint_on_globe(origin, offset);
+                self.gpu_swarm.ray(origin, end, CASCADE_THICKNESS * 0.5, CASCADE_DAMAGE);
                 self.damage_death_ray(origin, offset, CASCADE_THICKNESS * 0.5, CASCADE_DAMAGE, 0.0);
                 self.damage_boss_with_secondary_beam(
                     origin,
@@ -1418,6 +1460,7 @@ impl Game {
             let a = base_a + i as f32 * std::f32::consts::TAU / WHITEOUT_STARBURST_BEAMS as f32;
             let offset = Vec2::from_angle(a) * WHITEOUT_STARBURST_REACH;
             let end = tangent_endpoint_on_globe(origin, offset);
+            self.gpu_swarm.ray(origin, end, WHITEOUT_STARBURST_THICKNESS * 0.5, WHITEOUT_STARBURST_DAMAGE);
             self.damage_death_ray(
                 origin, offset, WHITEOUT_STARBURST_THICKNESS * 0.5,
                 WHITEOUT_STARBURST_DAMAGE, FROST_SLOW_DURATION * 2.0,
@@ -1466,6 +1509,7 @@ impl Game {
         });
         for (i, offset) in offsets.into_iter().enumerate() {
             let end = frame.endpoint(offset);
+            self.gpu_swarm.ray(origin, end, half, KALEIDOSCOPE_DAMAGE);
             let color: [f32; 3] = match i % 3 {
                 0 => [0.5, 1.0, 0.92],
                 1 => [1.0, 0.45, 0.92],
@@ -1595,6 +1639,7 @@ impl Game {
             let offset = dir * THORNS_BEAM_REACH;
             let end = tangent_endpoint_on_globe(start, offset);
             let half = THORNS_BEAM_THICKNESS * 0.5;
+            self.gpu_swarm.cut(start, end, half, THORNS_BEAM_DAMAGE);
             self.ensure_spatial_grid();
             self.spatial.query_segment(Vec2::ZERO, offset, half, |i| {
                 let e = &mut self.enemies[i];

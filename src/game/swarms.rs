@@ -120,7 +120,15 @@ impl Game {
         } else {
             1.0
         };
-        (80.0 + 120.0 * p + area * peak * p * p) as usize
+        let slots = (80.0 + 120.0 * p + area * peak * p * p) as usize;
+        // In long runs, spend the extra density on GPU fighters instead of
+        // multiplying every secondary hit by several thousand CPU leaders.
+        // Specialists, interceptors and the launch cadence stay independent.
+        if self.gpu_swarm.enabled() && !self.is_rush() {
+            slots.min(1024)
+        } else {
+            slots
+        }
     }
 
     /// Retire spent squadrons without granting false kills or XP.

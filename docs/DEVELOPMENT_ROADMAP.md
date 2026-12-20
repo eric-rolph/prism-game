@@ -1,5 +1,11 @@
 # Prism Development Roadmap
 
+## December 2026 independent swarms
+
+- The [swarm guide](../README.md#fight-the-swarm) lists density targets, graphics limits and the route to 20 minutes. High targets 400,000 fighters before victory, two million at 20 minutes and three million at 25 minutes. The controller lowers density when GPU work backs up or the game misses its frame budget.
+- WebGPU updates independent fighters in the transported globe frame. A spatial grid bounds separation work, with rotating samples inside exceptionally dense clumps. Tiled attack masks preserve individual weapon tests. Swarm kills, breaches and target positions return to Rust asynchronously.
+- Test both the WebGL2 fallback and the live WebGPU path. Compare sustained frame times on integrated GPUs and phones, check red lanes and weak points during large bursts, and watch XP and survivability across quality settings.
+
 ## December 2026 final stand
 
 - The [pressure curve](../README.md#survive-the-final-stand) now extends to the survival timer even after a Void Prism kill. Later formations overlap, armored interceptors lead the pilot and lane attacks punish stationary builds. Multikills no longer slow down the final waves.
