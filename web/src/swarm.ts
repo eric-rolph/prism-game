@@ -2,10 +2,11 @@
 /// <reference types="vite/client" />
 import type { Game } from '../wasm/prism.js';
 import type { VisualQuality } from './renderer.js';
-import { SwarmBudget, poolSize } from './swarmBudget.js';
+import { MAX_SWARM, SwarmBudget, deferSwarmFrame, poolSize } from './swarmBudget.js';
 import code from './swarm.wgsl?raw';
 
 const BODY_BYTES = 12;
+const FULL_BINDING = MAX_SWARM * BODY_BYTES;
 const CONTACT_BYTES = 8;
 const REPORT_BYTES = 12;
 // The feedback packet is followed by drawIndirect's four u32 arguments
@@ -89,8 +90,11 @@ async function initialize(device: GPUDevice, canvas: HTMLCanvasElement) {
     });
     return { capacity, live, sorted, report, simulation, fighters };
   }
+  // A standard 128 MiB binding still supports the original 10M curve.
+  const budget = new SwarmBudget(device.limits.maxStorageBufferBindingSize >= FULL_BINDING
+    ? MAX_SWARM : 10_000_000);
   return {
-    device, context, allocate, frame, attacks, readback, sparks, bins, fighter, burst, flashes,
+    device, context, allocate, budget, frame, attacks, readback, sparks, bins, fighter, burst, flashes,
     histogram, prescan, scanBlocks, scatter, maskAttacks, advance,
   };
 }
@@ -102,7 +106,7 @@ type GPUState = Awaited<ReturnType<typeof initialize>>;
 export class Swarm {
   private gpu?: GPUState;
   private pools?: Resources;
-  private budget = new SwarmBudget();
+  private practice = false;
   private inputs = new ArrayBuffer(80);
   private floats = new Float32Array(this.inputs);
   private words = new Uint32Array(this.inputs);
@@ -118,6 +122,9 @@ export class Swarm {
   private enabled = false;
   private count = 0;
   get active() { return this.gpu ? this.count : 0; }
+  shouldDefer(elapsed: number) {
+    return deferSwarmFrame(this.active, this.backlog, elapsed);
+  }
   peak = 0;
 
   constructor(private canvas: HTMLCanvasElement, private counter: HTMLElement) {
@@ -129,10 +136,17 @@ export class Swarm {
     try {
       const adapter = await navigator.gpu.requestAdapter();
       if (!adapter || adapter.info?.isFallbackAdapter) return;
-      device = await adapter.requestDevice();
+      // Request only the limit needed by the largest binding. Storage
+      // itself grows on demand, so launch and smaller runs stay cheap.
+      const extended = adapter.limits.maxStorageBufferBindingSize >= FULL_BINDING &&
+        adapter.limits.maxBufferSize >= FULL_BINDING;
+      device = await adapter.requestDevice(extended ? {
+        requiredLimits: { maxStorageBufferBindingSize: FULL_BINDING },
+      } : {});
       device.addEventListener('uncapturederror', event => this.disable(event.error));
       void device.lost.then(info => this.disable(info.message));
       const gpu = await initialize(device, this.canvas);
+      gpu.budget.reset(this.practice);
       if (!this.failed) this.gpu = gpu;
       else device.destroy();
     } catch (error) {
@@ -159,7 +173,8 @@ export class Swarm {
     this.pools?.sorted.destroy();
     this.pools?.report.destroy();
     this.pools = undefined;
-    this.budget.reset(practice);
+    this.practice = practice;
+    this.gpu?.budget.reset(practice);
     this.underused = 0;
     this.feedback = undefined;
     this.count = this.tick = this.peak = this.nextRead = this.nextDisplay = 0;
@@ -210,7 +225,7 @@ export class Swarm {
   private draw(g: GPUState, game: Game, memory: WebAssembly.Memory, dt: number, wall: number,
                width: number, height: number, quality: VisualQuality) {
     const time = game.timer();
-    const count = this.budget.sample(wall, time, game.is_rush(), quality, this.backlog);
+    const count = g.budget.sample(wall, time, game.is_rush(), quality, this.backlog);
     const radius = game.arena_radius();
     const halfDiagonal = Math.hypot(width, height) * .5;
     const extent = radius * Math.asin(Math.min(.98, halfDiagonal / radius)) + 85;

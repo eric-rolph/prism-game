@@ -1,6 +1,6 @@
 // Tangent coordinates in CSS pixels, centered on the parallel-transported pilot.
 // Persistent IDs are live[] indices. 12 bytes per fighter and 8 bytes
-// per spatial entry keep 10M actors under 128 MiB per binding.
+// per spatial entry use 240 MB and 160 MB respectively at 20M.
 struct Packed {
   xy: u32,
   velocity: u32,
@@ -55,10 +55,13 @@ fn hash(input:u32) -> u32 {
 }
 fn unit(h:u32)->f32 { return f32(h&0x00ffffffu)*(1./16777216.); }
 // Signed normalized positions cover the grid at 0.059 px resolution.
-// IDs need all 24 low bits at ten million. Keep the high byte for radius.
+// Twenty million IDs need 25 bits. Keep the upper seven bits for hull
+// radius (0.011 px increments), independent of the HP/flash packing.
+const idBits = 25u;
+const idMask = (1u << idBits) - 1u;
 fn position(xy:u32)->vec2f {return unpack2x16snorm(xy)*origin;}
-fn radiusByte(id:u32)->u32 {return (hash(id^u.seed)>>16u)&255u;}
-fn hullRadius(q:u32)->f32 {return 1.42+f32(q)*(1.34/255.);}
+fn radiusCode(id:u32)->u32 {return (hash(id^u.seed)>>17u)&127u;}
+fn hullRadius(q:u32)->f32 {return 1.42+f32(q)*(1.34/127.);}
 
 // HP never exceeds 43 * (1 + 2 * 1.8). Use unsigned 8.16 fixed point
 // to keep small damage-over-time ticks, and 8 bits for impact brightness.
@@ -110,12 +113,12 @@ fn spawn(id:u32, opening:bool) -> Body {
   let dir=vec2f(cos(angle),sin(angle));
   let depth=unit(hash(b));
   let range=select(.78+.215*depth, .13+.85*sqrt(depth),opening);
-  let radius=hullRadius(radiusByte(id));
+  let radius=hullRadius(radiusCode(id));
   let hp=(15.+unit(hash(genes))*28.)*(1.+u.difficulty*1.8);
   return Body(dir*range*u.field,-dir*106.,hp,radius,id,0.);
 }
 
-// At 10M, a single axis would require 78,125 workgroups. The dispatch
+// At 20M, a single axis would require 156,250 workgroups. The dispatch
 // uses equal-width rows. Only the final row can have inactive lanes.
 const lanes = 128u;
 fn fighterIndex(gid:vec3u, groups:vec3u)->u32 {
@@ -189,7 +192,7 @@ fn scatter(@builtin(global_invocation_id) gid:vec3u, @builtin(num_workgroups) gr
   let e=live[i];
   let k=key(position(e.xy));
   let dest=blocks[k/256u]+atomicAdd(&grid[k],1u);
-  sorted[dest]=Contact(e.xy,i|(radiusByte(i)<<24u));
+  sorted[dest]=Contact(e.xy,i|(radiusCode(i)<<idBits));
 }
 fn prefix(k:u32)->u32 {
   if(k==0u){return 0u;}
@@ -279,7 +282,7 @@ fn simulate(i:u32)->Body {
   // The scatter is a permutation. This invocation is the sole reader
   // and writer of live[tag]. All neighbors come from the frozen snapshot.
   let sample=sorted[i];
-  let id=sample.tagRadius&0xffffffu;
+  let id=sample.tagRadius&idMask;
   let p=position(sample.xy);
   let tile=tileOf(p);
   let words=(u.attacks+31u)/32u;
@@ -290,7 +293,7 @@ fn simulate(i:u32)->Body {
     if((present&lethal)!=0u){return replaceFighter(id,tile,p);}
     w=countTrailingZeros(present); // 32 for an empty tile.
   }
-  var e=decode(live[id],hullRadius(sample.tagRadius>>24u),id);
+  var e=decode(live[id],hullRadius(sample.tagRadius>>idBits),id);
   let c=cell(p);
   let lo=max(c,vec2u(1u))-1u;
   let hi=min(c+1u,vec2u(side-1u));
@@ -301,20 +304,23 @@ fn simulate(i:u32)->Body {
   // the pilot and every overlapping weapon, even beyond the viewport.
   let broad=select(24u,10u,u.count>=2000000u);
   let limit=select(broad,96u,u.count<500000u || dot(p,p)<160.*160.);
+  // Far from the pilot, four adjacent lanes can reuse the same rotating
+  // window of contacts. Each still computes its own overlap and response.
+  let windowSeed=select(i,i>>2u,u.count>10000000u && limit==10u);
   for(var row=lo.y;row<=hi.y;row++){
     let start=prefix(row*side+lo.x);
     let end=prefix(row*side+hi.x+1u);
     let n=end-start;
     var base=start;
-    if(n>limit){base+=u32(unit(hash(i^u.tick^row)) * f32(n-limit+1u));}
+    if(n>limit){base+=u32(unit(hash(windowSeed^u.tick^row)) * f32(n-limit+1u));}
     for(var j=base;j<min(end,base+limit);j++){
       let neighbor=sorted[j];
       let d=p-position(neighbor.xy);
       let d2=dot(d,d);
-      let reach=e.radius+hullRadius(neighbor.tagRadius>>24u);
+      let reach=e.radius+hullRadius(neighbor.tagRadius>>idBits);
       if(d2<reach*reach && j!=i){
         let dist=sqrt(max(1e-7,d2));
-        let dir=select(d/dist,vec2f(select(-1.,1.,e.tag<(neighbor.tagRadius&0xffffffu)),0.),d2<1e-7);
+        let dir=select(d/dist,vec2f(select(-1.,1.,e.tag<(neighbor.tagRadius&idMask)),0.),d2<1e-7);
         push+=dir*(reach-dist);
         overlap+=reach-dist;
       }
@@ -446,7 +452,7 @@ fn corner(i:u32)->vec2f {
 }
 @vertex fn fighter(@builtin(vertex_index) k:u32,@builtin(instance_index) i:u32)->Varyings{
   let id=visible[7u+i];
-  let e=decode(ships[id],hullRadius(radiusByte(id)),id);
+  let e=decode(ships[id],hullRadius(radiusCode(id)),id);
   let c=corner(k);
   let v=axis(e.vel+vec2f(.0001,0.));
   let scale=clamp(1.45-f32(u.count)*.0000015,.66,1.4);
