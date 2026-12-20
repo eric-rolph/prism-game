@@ -1,5 +1,15 @@
 // Tangent coordinates in CSS pixels, centered on the parallel-transported pilot.
-// live[tag] is stable across sorting, population changes and buffer growth.
+// Persistent IDs are live[] indices. 12 bytes per fighter and 8 bytes
+// per spatial entry keep 5M actors under 60 MB per binding.
+struct Packed {
+  xy: u32,
+  velocity: u32,
+  hullFlash: u32,
+}
+struct Contact {
+  xy: u32,
+  tagRadius: u32,
+}
 struct Body {
   pos: vec2f,
   vel: vec2f,
@@ -20,8 +30,8 @@ struct Attack {
   radius: f32, damage: f32, inner: f32, kind: f32,
 }
 @group(0) @binding(0) var<uniform> u: Frame;
-@group(0) @binding(1) var<storage,read_write> live: array<Body>;
-@group(0) @binding(2) var<storage,read_write> sorted: array<Body>;
+@group(0) @binding(1) var<storage,read_write> live: array<Packed>;
+@group(0) @binding(2) var<storage,read_write> sorted: array<Contact>;
 @group(0) @binding(3) var<storage,read_write> grid: array<atomic<u32>>;
 @group(0) @binding(4) var<storage,read_write> blocks: array<u32>;
 @group(0) @binding(5) var<storage,read_write> report: array<atomic<u32>>;
@@ -44,6 +54,23 @@ fn hash(input:u32) -> u32 {
   return x^(x>>16u);
 }
 fn unit(h:u32)->f32 { return f32(h&0x00ffffffu)*(1./16777216.); }
+// Signed normalized positions cover the grid at 0.059 px resolution.
+// IDs need 23 bits at the maximum population. Keep one byte for radius.
+fn position(xy:u32)->vec2f {return unpack2x16snorm(xy)*origin;}
+fn radiusByte(id:u32)->u32 {return (hash(id^u.seed)>>16u)&255u;}
+fn hullRadius(q:u32)->f32 {return 1.42+f32(q)*(1.34/255.);}
+
+// HP never exceeds 43 * (1 + 2 * 1.8). Use unsigned 8.16 fixed point
+// to keep small damage-over-time ticks, and 8 bits for impact brightness.
+fn encode(e:Body)->Packed {
+  let hp=clamp(u32(round(e.hp*65536.)),1u,0xffffffu);
+  let flash=u32(round(clamp(e.flash,0.,1.)*255.));
+  return Packed(pack2x16snorm(e.pos/origin),pack2x16float(e.vel),hp|(flash<<24u));
+}
+fn decode(raw:Packed, radius:f32, id:u32)->Body {
+  let hp=f32(raw.hullFlash&0xffffffu)*(1./65536.);
+  return Body(position(raw.xy),unpack2x16float(raw.velocity),hp,radius,id,f32(raw.hullFlash>>24u)/255.);
+}
 fn axis(v:vec2f)->vec2f {return v*inverseSqrt(max(dot(v,v),1e-7));}
 fn turn(v:vec2f)->vec2f {return vec2f(-v.y,v.x);}
 fn cell(p:vec2f)->vec2u {return min(vec2u((p+origin)/7.5),vec2u(side-1u));}
@@ -83,7 +110,7 @@ fn spawn(id:u32, opening:bool) -> Body {
   let dir=vec2f(cos(angle),sin(angle));
   let depth=unit(hash(b));
   let range=select(.78+.215*depth, .13+.85*sqrt(depth),opening);
-  let radius=1.42+unit(genes)*1.34;
+  let radius=hullRadius(radiusByte(id));
   let hp=(15.+unit(hash(genes))*28.)*(1.+u.difficulty*1.8);
   return Body(dir*range*u.field,-dir*106.,hp,radius,id,0.);
 }
@@ -92,16 +119,17 @@ fn spawn(id:u32, opening:bool) -> Body {
 fn histogram(@builtin(global_invocation_id) gid:vec3u) {
   let i=gid.x;
   if(i>=u.count){return;}
-  var e:Body;
+  var e:Packed;
   if(i>=u.previous){
-    e=spawn(i,u.previous==0u);
+    e=encode(spawn(i,u.previous==0u));
   } else {
     e=live[i];
-    e.pos=transport(e.pos);
-    if(dot(e.pos,e.pos)>u.field*u.field){e=spawn(i,false);}
+    let p=transport(position(e.xy));
+    e.xy=pack2x16snorm(p/origin);
+    if(dot(p,p)>u.field*u.field){e=encode(spawn(i,false));}
   }
   live[i]=e;
-  atomicAdd(&grid[key(e.pos)],1u);
+  atomicAdd(&grid[key(position(e.xy))],1u);
 }
 
 // Exclusive scan. A block contains 256 cells. The second level scans
@@ -152,9 +180,9 @@ fn scanBlocks(@builtin(local_invocation_index) lid:u32) {
 fn scatter(@builtin(global_invocation_id) gid:vec3u) {
   if(gid.x>=u.count){return;}
   let e=live[gid.x];
-  let k=key(e.pos);
+  let k=key(position(e.xy));
   let dest=blocks[k/256u]+atomicAdd(&grid[k],1u);
-  sorted[dest]=e;
+  sorted[dest]=Contact(e.xy,gid.x|(radiusByte(gid.x)<<24u));
 }
 fn prefix(k:u32)->u32 {
   if(k==0u){return 0u;}
@@ -209,33 +237,37 @@ fn chainDamage(p:vec2f)->f32 {
   }
   return 0.;
 }
-@compute @workgroup_size(128)
-fn advance(@builtin(global_invocation_id) gid:vec3u) {
-  let i=gid.x;
-  if(i>=u.count){return;}
-  var e=sorted[i];
+fn simulate(i:u32)->Body {
+  // The scatter is a permutation. This invocation is the sole reader
+  // and writer of live[tag]. All neighbors come from the frozen snapshot.
+  let sample=sorted[i];
+  let id=sample.tagRadius&0xffffffu;
+  var e=decode(live[id],hullRadius(sample.tagRadius>>24u),id);
   let p=e.pos;
   let c=cell(p);
   let lo=max(c,vec2u(1u))-1u;
   let hi=min(c+1u,vec2u(side-1u));
   var push=vec2f(0.);
   var overlap=0.;
-  // Circle separation reads an immutable snapshot. Limit work in singular
-  // clumps inside gravity wells, rotating the sample each tick. Pilot and
-  // weapon collision checks always run for every individual.
+  // Rotate the neighbor sample inside dense cells. Retain the full 96
+  // candidates per row near the pilot. Always test every fighter against
+  // the pilot and every overlapping weapon, even beyond the viewport.
+  let broad=select(24u,10u,u.count>=2000000u);
+  let limit=select(broad,96u,u.count<500000u || dot(p,p)<160.*160.);
   for(var row=lo.y;row<=hi.y;row++){
     let start=prefix(row*side+lo.x);
     let end=prefix(row*side+hi.x+1u);
     let n=end-start;
     var base=start;
-    if(n>96u){base+=hash(i^u.tick)%(n-95u);}
-    for(var j=base;j<min(end,base+96u);j++){
-      let d=p-sorted[j].pos;
+    if(n>limit){base+=u32(unit(hash(i^u.tick^row)) * f32(n-limit+1u));}
+    for(var j=base;j<min(end,base+limit);j++){
+      let neighbor=sorted[j];
+      let d=p-position(neighbor.xy);
       let d2=dot(d,d);
-      let reach=e.radius+sorted[j].radius;
+      let reach=e.radius+hullRadius(neighbor.tagRadius>>24u);
       if(d2<reach*reach && j!=i){
         let dist=sqrt(max(1e-7,d2));
-        let dir=select(d/dist,vec2f(select(-1.,1.,e.tag<sorted[j].tag),0.),d2<1e-7);
+        let dir=select(d/dist,vec2f(select(-1.,1.,e.tag<(neighbor.tagRadius&0xffffffu)),0.),d2<1e-7);
         push+=dir*(reach-dist);
         overlap+=reach-dist;
       }
@@ -290,7 +322,7 @@ fn advance(@builtin(global_invocation_id) gid:vec3u) {
   }
   e.hp-=damage;
   if(e.hp<=0.){
-    atomicAdd(&report[0],1u);
+    atomicAdd(&groupKills,1u);
     atomicStore(&sparks[(u.tick%8u)*tileCount+tile],pack2x16float(p));
     e=spawn(e.tag,false);
   } else {
@@ -311,13 +343,45 @@ fn advance(@builtin(global_invocation_id) gid:vec3u) {
       atomicMax(&report[2],((1023u-u32(dist))<<22u)|(q.y<<11u)|q.x);
     }
   }
-  live[e.tag]=e;
+  live[e.tag]=encode(e);
+  return e;
+}
+
+// Compact only visible IDs, without reading the count back to JavaScript.
+// One reservation per group keeps a screen-filling blast from serializing
+// millions of global atomics. Inactive tail lanes still reach both barriers.
+var<workgroup> visibleCount:atomic<u32>;
+var<workgroup> groupKills:atomic<u32>;
+var<workgroup> visibleStart:u32;
+@compute @workgroup_size(128)
+fn advance(@builtin(global_invocation_id) gid:vec3u, @builtin(local_invocation_index) lane:u32){
+  var slot=128u;
+  var id=0u;
+  if(gid.x<u.count){
+    let body=simulate(gid.x);
+    id=body.tag;
+    let theta=max(.00001,length(body.pos)/u.globe);
+    let offset=body.pos*(sin(theta)/theta)+u.shake;
+    if(all(abs(offset)<u.viewport*.5+6.)){
+      slot=atomicAdd(&visibleCount,1u);
+    }
+  }
+  workgroupBarrier();
+  if(lane==0u){
+    let kills=atomicLoad(&groupKills);
+    if(kills>0u){atomicAdd(&report[0],kills);}
+    let size=atomicLoad(&visibleCount);
+    if(size>0u){visibleStart=atomicAdd(&report[4],size);}
+  }
+  workgroupBarrier();
+  if(slot<128u){atomicStore(&report[7u+visibleStart+slot],id);}
 }
 
 // The WebGPU canvas blends over the WebGL2 arena. Follow the same globe
 // projection and shake so weapon trails and cleared lanes stay aligned.
-@group(0) @binding(9) var<storage,read> ships:array<Body>;
+@group(0) @binding(9) var<storage,read> ships:array<Packed>;
 @group(0) @binding(10) var<storage,read> lights:array<u32>;
+@group(0) @binding(11) var<storage,read> visible:array<u32>;
 struct Varyings {
   @builtin(position) clip:vec4f,
   @location(0) uv:vec2f,
@@ -332,7 +396,8 @@ fn corner(i:u32)->vec2f {
   return vec2f(f32(i&1u),f32(i>>1u))*2.-1.;
 }
 @vertex fn fighter(@builtin(vertex_index) k:u32,@builtin(instance_index) i:u32)->Varyings{
-  let e=ships[i];
+  let id=visible[7u+i];
+  let e=decode(ships[id],hullRadius(radiusByte(id)),id);
   let c=corner(k);
   let v=axis(e.vel+vec2f(.0001,0.));
   let scale=clamp(1.45-f32(u.count)*.0000015,.66,1.4);

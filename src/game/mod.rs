@@ -11,6 +11,7 @@ mod combat;
 mod crossfire;
 mod constants;
 mod enemies;
+mod finale;
 mod swarms;
 mod fusion;
 mod fleet;
@@ -128,6 +129,7 @@ pub struct Game {
     crystals: Vec<Crystal>,
     boss: Option<Boss>,
     boss_trial: Option<boss::challenge::Trial>,
+    finale: finale::Finale,
 
     input: Vec2,
     player_vel: Vec2,
@@ -351,6 +353,7 @@ impl Game {
             crystals: Vec::new(),
             boss: None,
             boss_trial: None,
+            finale: finale::Finale::default(),
             input: Vec2::ZERO,
             player_vel: Vec2::ZERO,
             jump_timer: 0.0,

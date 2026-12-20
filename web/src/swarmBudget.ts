@@ -1,9 +1,16 @@
 import type { VisualQuality } from './renderer.js';
 
-export const MAX_SWARM = 3_000_000;
+export const MAX_SWARM = 5_000_000;
 const QUALITY_CAP = { high: MAX_SWARM, balanced: 100_000, reduced: 25_000 };
 const OPENING = 2_000;
 const MIN_SWARM = 512;
+
+// Don't double two million fighters' worth of resident storage during
+// a growth step. Above that point add half a million slots at a time.
+export function poolSize(count: number) {
+  if (count <= 2 ** 21) return 2 ** Math.ceil(Math.log2(Math.max(8192, count)));
+  return Math.min(MAX_SWARM, Math.ceil(count / 500_000) * 500_000);
+}
 
 // Game time sets the pressure curve. Classic and Daily reach full strength
 // before the victory screen, then resume climbing in Endless.
@@ -14,7 +21,10 @@ function population(time: number, rush: boolean) {
   if (time < last) return 100_000 + 300_000 * (time - first) / (last - first);
   if (rush || time <= 900) return 400_000;
   if (time <= 1200) return 400_000 + 1_600_000 * ((time - 900) / 300);
-  return 2_000_000 + (MAX_SWARM - 2_000_000) * Math.min(1, (time - 1200) / 300);
+  if (time <= 1500) return 2_000_000 + 1_000_000 * ((time - 1200) / 300);
+  // Arrive at the ceiling during the fifth duel, leaving a full 30 seconds
+  // with the entire front in play before the half-hour mark.
+  return 3_000_000 + (MAX_SWARM - 3_000_000) * Math.min(1, (time - 1500) / 270);
 }
 
 // Wall time controls the hardware ceiling independently of slow motion.
@@ -24,19 +34,21 @@ export class SwarmBudget {
   private ceiling = MAX_SWARM;
   private healthy = 0;
   private pressured = false;
-  private stalled = false;
+  private stalls = 0;
+  private baseline = 0;
   private seconds = 0;
   private longest = 0;
   private frames = 0;
   private late = 0;
   private queued = 0;
 
-  reset() {
-    this.active = OPENING;
+  reset(practice = false) {
+    this.active = practice ? 100_000 : OPENING;
     this.ceiling = MAX_SWARM;
     this.healthy = 0;
     this.pressured = false;
-    this.stalled = false;
+    this.stalls = 0;
+    this.baseline = 0;
     this.clearWindow();
   }
 
@@ -48,10 +60,21 @@ export class SwarmBudget {
     // One compilation or collection stall shouldn't reset the whole ramp.
     // Still include that frame in the missed-deadline fraction.
     const fps = (this.frames - 1) / (this.seconds - this.longest);
-    const misses = this.late / this.frames;
+    const late = this.late / this.frames;
     const backlog = this.queued / this.frames;
     const massive = this.active >= 500_000;
     const severe = fps < 45 || backlog > .65;
+    // On fast displays the compositor can miss every fifth frame even
+    // with a nearly empty arena. Learn that cost ONLY at low population.
+    // Don't keep removing fighters for jitter that survives those cuts.
+    // Slow frames near 60 Hz and GPU queue pressure always take priority.
+    const headroom = fps >= 75 && backlog < .1;
+    if (headroom && this.active < 150_000) {
+      this.baseline = this.baseline * .5 + Math.min(.18, late) * .5;
+    } else if (late < this.baseline) {
+      this.baseline *= .96;
+    }
+    const misses = headroom ? late - this.baseline : late;
     if (fps < 59.25 || misses > .09 || backlog > .25) {
       // Confirm a marginal window. A single burst of pipeline compilation or
       // combat effects at 140 Hz shouldn't set a lasting low population cap.
@@ -68,7 +91,7 @@ export class SwarmBudget {
         // Keep probes proportional even on a GPU limited to a few thousand.
         // Above half a million a rapid rebound can immediately recreate
         // the bottleneck. Probe in smaller steps at these densities.
-        const rise = fps >= 105 ? (massive ? .10 : .75) : fps >= 75 ? .08 : .03;
+        const rise = fps >= 105 ? (massive ? .125 : .75) : fps >= 75 ? .08 : .03;
         this.ceiling = Math.min(MAX_SWARM, this.ceiling * (1 + rise));
       }
     } else {
@@ -80,18 +103,21 @@ export class SwarmBudget {
 
   sample(dt: number, time: number, rush: boolean, quality: VisualQuality, backlog: number) {
     if (!(dt > 0)) return Math.round(this.active);
-    if (dt >= .25) {
-      // Ignore a lone resume gap. Consecutive long frames on a struggling
-      // device need immediate relief rather than a 23-frame sample window.
-      if (this.stalled) {
+    const stall = dt >= .25 || (this.active >= 500_000 && dt >= .065);
+    if (stall) {
+      // Allow a resume gap and one slow frame to rebuild the scene.
+      // Repeated severe stalls need relief before a window fills up.
+      if (++this.stalls >= (dt >= .25 ? 2 : 3)) {
         this.active = this.ceiling = Math.max(MIN_SWARM, this.active * .55);
         this.healthy = 0;
+        this.pressured = false;
         this.clearWindow();
+        return Math.round(this.active);
       }
-      this.stalled = true;
-      return Math.round(this.active);
+      if (dt >= .25) return Math.round(this.active);
+    } else {
+      this.stalls = 0;
     }
-    this.stalled = false;
     // Bound the influence of a single stall. A sustained run of misses
     // still produces a low rate, even if every frame is slower than 30 Hz.
     const step = Math.min(dt, 1 / 30);

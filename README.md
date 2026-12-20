@@ -40,7 +40,7 @@ Keep **FX** on **High** for maximum density. The director aims for 60 FPS and ad
 | Rift Rush | 0:45 | 2:45 | Ends at 3:00 |
 | Classic or Daily | 1:30 | 13:00 | 20:00 in Endless |
 
-At 15:00 choose **Continue Endless** to keep your build. With enough headroom, the swarm keeps growing to three million by 25:00. **Balanced** caps the swarm at 100,000 and **Reduced** at 25,000. If WebGPU is unavailable, the WebGL2 game still runs with its tactical enemies, bosses and squad formations.
+At 15:00 choose **Continue Endless** to keep your build. With enough headroom, High reaches three million at 25:00, four million at 27:15 and five million at 29:30. It holds that target through 30:00 and beyond. **Balanced** caps the swarm at 100,000 and **Reduced** at 25,000. If WebGPU is unavailable, the WebGL2 game still runs with its tactical enemies, bosses, gauntlet and superweapons.
 
 Swarm breaches deal one shieldable hit per cooldown. XP rewards scale with the fraction of the swarm destroyed and average at most 1.5% of a level per second. A larger population cannot directly multiply your score or tactical streak.
 
@@ -54,7 +54,7 @@ Squads arrive more frequently as the clock advances. The gold interceptors bank 
 
 Watch the **red lanes**. Leave the shaded area before the dotted lines meet or phase dash at impact. The first shot covers one lane. Later volleys add a crossing shot and a third that aims ahead of your movement. A volley can hit only once. Boss seals suspend this attack.
 
-In Classic and Daily, breaking the Void Prism gives you a relic and 500 extra points. You still have to survive until **15:00** to win and unlock Endless. Endless keeps increasing the pressure for another five minutes. Rush ends at **3:00**.
+In Classic and Daily, breaking the Void Prism gives you a relic and 500 extra points. You still have to survive until **15:00** to win and unlock Endless. The [gauntlet](#survive-the-gauntlet) begins ten minutes later. Rush ends at **3:00**.
 
 **Siphon** repairs up to eight hull per volley. **Afterburner** needs 1.6 seconds to recharge after a dash reset. Gates still reset your dash immediately.
 
@@ -107,7 +107,34 @@ Try **Ball Lightning + Ice Nine** to shatter chilled enemies below 55% health. O
 
 ## Break a boss seal
 
-Each boss has a different pattern. When the countdown ends, be inside a mint ring or mid-dash. Success breaks the seal, removes part of the boss's health and opens a brief 1.75× damage window. Missing costs hull through your barrier and gives you another attempt. Strong builds can face up to three seals, and a single huge hit stops at the next seal.
+Each boss has a different pattern. When the countdown ends, be inside a mint ring or mid-dash. Success breaks the seal, removes part of the boss's health and opens a brief 1.75× damage window. Missing costs hull through your barrier and gives you another attempt. Strong builds can face up to three seals before the gauntlet, and a single huge hit stops at the next seal.
+
+## Survive the gauntlet
+
+Jump into [Gauntlet practice](https://prism.ericrolph.workers.dev/?practice=gauntlet) at 25:00 or [fight Star Eater](https://prism.ericrolph.workers.dev/?practice=star-eater) at 29:00. Both links give you all four tier III superweapons, show live FPS and keep practice results out of records and the Ghost roster. Restart repeats practice. Return to the title screen for a normal run.
+
+At **25:00** in Endless, a new boss arrives every minute. The first four retreat without dropping a chest if their minute expires. **Star Eater** will chase you past 30:00. The run continues after its defeat.
+
+| Time | Boss | Seals | Where to move |
+| --- | --- | ---: | --- |
+| 25:00 | Iron Crown | 5 | Follow one of the four corners as it folds inward. |
+| 26:00 | Mirror Tempest | 6 | Aim for the nearer of two reflections trading places. |
+| 27:00 | Trinity | 7 | Three rings reverse rotation on alternating seals. |
+| 28:00 | Falling Star | 8 | Intercept the single descending moon. |
+| 29:00 | Star Eater | 10 | Survive the four previous patterns, then alternate between a shrinking band and twin stars. Stay out of the hole. |
+
+**Dash as the red lanes fire** to reflect the barrage, trigger a blast and get your dash back. Between volleys, watch the meter below your hull. Each dash adds 20% charge. From 25:00 your tier II superweapons automatically cycle through every available pair. Two tier IIIs add extra strikes.
+
+| Pair | Attack |
+| --- | --- |
+| Thunderhead + Razor Orbit | **Arc Saw** expands a crackling ring of blades. |
+| Thunderhead + Sunfall | **Solar Tempest** ignites suns along a path of lightning. |
+| Thunderhead + Eventide | **Ion Vortex** sweeps electric spokes around a gravity well. |
+| Razor Orbit + Sunfall | **Helix Flare** spirals solar blades down a lane. |
+| Razor Orbit + Eventide | **Tidal Shear** closes a pair of gravitational scissors. |
+| Sunfall + Eventide | **Total Eclipse** drags flares into a collapsing well. |
+
+From **29:00**, reach tier III on all four to unleash **Prism Collapse** on the next cast and every fourth cast after it. The rotating star pulls the swarm in, cuts four lanes and detonates. Time it for an exposed boss.
 
 ## Controls
 
@@ -172,7 +199,7 @@ Stars drift across a nebula that changes color as the run heats up. Each enemy f
 
 The HUD and run report count **foes** and **sprites** separately. A squad has one movement path, health pool and collision volume. The renderer expands a 32-byte squad record into a leader and wing ships with a single instanced point draw for the whole fleet. The fleet budget allows up to 320,000 ship and debris sprites per frame. Other effects add to the displayed sprite count. Beams are tracked separately.
 
-The renderer thins cosmetic wings as the independent swarm fills the arena or frame rate drops. This preserves the tactical leaders and their hit areas. The WebGPU simulation uses 32 bytes per actor in each of two buffers, allocated in steps as the population grows. Three million fighters need about 183 MiB for the two body buffers. Each tick uploads offensive attack shapes. A 12-byte asynchronous report carries kills, pilot contacts and a targeting candidate back to Rust. The run report counts confirmed kills through the latest packet.
+The renderer thins cosmetic wings as the independent swarm fills the arena or frame rate drops. This preserves the tactical leaders and their hit areas. The WebGPU simulation uses a 12-byte persistent record per fighter and an 8-byte spatial entry. Five million fighters need about 95 MiB for those buffers and up to 19 MiB for the visible ID list. A compute pass compacts that list for an indirect draw. Offscreen fighters still move and take damage. Dense groups sample a rotating subset of neighbors for separation. Each fighter checks the pilot and its local weapon hits every tick. A 12-byte asynchronous report carries kills, pilot contacts and a targeting candidate back to Rust. The run report counts confirmed kills through the latest packet.
 
 - With the development server running, open [the fleet benchmark](http://localhost:5173/bench/fleet.html). It renders a fixed 1440 × 810 scene at four densities. Times are medians of five 12-frame batches including readback, excluding game logic and HUD.
 - Run `cargo test --release crowded_arena -- --ignored --nocapture` for CPU update and draw-buffer timings with 2,048 high-health squads and a heavy beam build.

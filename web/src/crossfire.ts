@@ -16,7 +16,8 @@ export function drawCrossfire(
   const radius = game.arena_radius();
   const reach = Math.min(Math.hypot(width,height) * .5 + 16, radius);
   const half = game.salvo_width();
-  const n = reduced ? 16 : 36;
+  const finale = game.finale_boss() > 0;
+  const n = reduced ? 16 : count > 3 ? 24 : 36;
 
   ctx.save();
   ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
@@ -39,8 +40,11 @@ export function drawCrossfire(
     trace(offset - half);
     trace(offset + half, true);
     ctx.closePath();
+    // Keep the pilot visible where all five arms of Supernova intersect.
+    if (count > 3) ctx.globalAlpha = .72;
     ctx.fillStyle = flash ? 'rgba(255,63,32,.47)' : danger ? 'rgba(202,9,39,.24)' : 'rgba(175,5,40,.13)';
     ctx.fill();
+    ctx.globalAlpha = 1;
     ctx.strokeStyle = 'rgba(19,2,18,.76)';
     ctx.lineWidth = 4;
     ctx.stroke();
@@ -59,6 +63,24 @@ export function drawCrossfire(
     if (!flash) trace(offset + half * (1-p));
     ctx.stroke();
     ctx.restore();
+  }
+  if (finale && !flash) {
+    // A fixed end stop and a closing arc give the parry a visible beat
+    // even when the pilot is outside every band.
+    const r = Math.min(width, height) < 500 ? 29 : 37;
+    const top = -Math.PI / 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.strokeStyle = '#16061e';
+    ctx.lineWidth = 6;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, r, top, top + (1 - p) * Math.PI * 2);
+    ctx.strokeStyle = p > .88 ? '#ffefbc' : '#ff755e';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.fillStyle = '#fff1d0';
+    ctx.fillRect(-2, -r - 5, 4, 10);
   }
   ctx.restore();
 }

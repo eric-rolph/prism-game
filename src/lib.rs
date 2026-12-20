@@ -281,6 +281,30 @@ impl Game {
     pub fn pressure(&self) -> f32 {
         self.inner.pressure()
     }
+
+    pub fn finale_boss(&self) -> u8 {
+        self.inner.finale_boss()
+    }
+
+    pub fn start_gauntlet_practice(&mut self, star_eater: bool) {
+        self.inner.start_gauntlet_practice(star_eater);
+    }
+
+    pub fn finale_kills(&self) -> u8 {
+        self.inner.finale_kills()
+    }
+
+    pub fn convergence_id(&self) -> i32 {
+        self.inner.convergence_id()
+    }
+
+    pub fn convergence_charge(&self) -> f32 {
+        self.inner.convergence_charge()
+    }
+
+    pub fn convergence_casts(&self) -> u32 {
+        self.inner.convergence_casts()
+    }
     pub fn circles_ptr(&self) -> *const CircleInstance {
         self.inner.circles().as_ptr()
     }

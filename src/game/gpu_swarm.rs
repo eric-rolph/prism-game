@@ -8,9 +8,10 @@ use super::*;
 mod tests;
 
 const ATTACK_LIMIT: usize = 4096;
-// Reserve the last 96 slots for fusions, pulses, dashes and persistent auras.
+// Reserve 96 slots for fusions, pulses, dashes and persistent auras,
+// plus a full convergence volley even during a dense beam barrage.
 const LATE_RAY_LIMIT: usize = 160;
-const LATE_ATTACK_LIMIT: usize = 256;
+const LATE_ATTACK_LIMIT: usize = LATE_RAY_LIMIT + 96 + 16;
 
 #[derive(Default)]
 pub(super) struct Swarm {

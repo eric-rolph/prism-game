@@ -2,7 +2,8 @@
 
 ## December 2026 independent swarms
 
-- The [swarm guide](../README.md#fight-the-swarm) lists density targets, graphics limits and the route to 20 minutes. High targets 400,000 fighters before victory, two million at 20 minutes and three million at 25 minutes. The controller lowers density when GPU work backs up or the game misses its frame budget.
+- The [swarm guide](../README.md#fight-the-swarm) lists density targets and graphics limits. High targets 400,000 fighters before victory, two million at 20 minutes, three million at 25 minutes and five million at 29:30. The controller lowers density when GPU work backs up or the game misses its frame budget. Packed fighter records and GPU visibility compaction keep both simulation bindings below 128 MiB.
+- The [Endless gauntlet](../README.md#survive-the-gauntlet) brings five timed boss encounters from 25:00 through 30:00, dash parries, six tier II pair attacks and the four-weapon Prism Collapse. Track seal completion and overtime against Star Eater on touch, keyboard and gamepad. Check peak population, frame-time percentiles and the slowest second during a live duel.
 - WebGPU updates independent fighters in the transported globe frame. A spatial grid bounds separation work, with rotating samples inside exceptionally dense clumps. Tiled attack masks preserve individual weapon tests. Swarm kills, breaches and target positions return to Rust asynchronously.
 - Test both the WebGL2 fallback and the live WebGPU path. Compare sustained frame times on integrated GPUs and phones, check red lanes and weak points during large bursts, and watch XP and survivability across quality settings.
 

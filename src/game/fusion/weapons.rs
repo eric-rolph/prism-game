@@ -4,6 +4,8 @@ use std::f32::consts::{PI, TAU};
 #[path = "ascended.rs"]
 mod ascended;
 use ascended::*;
+#[path = "convergence.rs"]
+mod convergence;
 
 #[cfg(test)]
 #[path = "ascended_tests.rs"]
@@ -29,20 +31,12 @@ struct Impact {
     pos: Vec2,
     radius: f32,
     age: f32,
-}
-
-impl Impact {
-    fn duration(self) -> f32 {
-        if self.shape == WHITE_HOLE {
-            0.62
-        } else {
-            LIFETIMES[self.kind]
-        }
-    }
+    duration: f32,
 }
 
 #[derive(Default)]
 pub(super) struct Attacks {
+    convergence: convergence::Convergence,
     cooldowns: [f32; 4],
     impacts: Vec<Impact>,
     angle: f32,
@@ -96,6 +90,11 @@ impl Game {
             pos,
             radius,
             age: 0.0,
+            duration: if shape == WHITE_HOLE {
+                0.62
+            } else {
+                LIFETIMES[kind]
+            },
         });
     }
 
@@ -393,7 +392,7 @@ impl Game {
                     first = Some(well.pos);
                 }
             }
-            self.pull_well(well, step, level);
+            self.pull_well(well.pos, well.radius, step, level);
             if well.age + dt >= collapse {
                 let power = self.fusion_power();
                 self.audio_event_bits |= AUDIO_EVENTIDE;
@@ -411,25 +410,25 @@ impl Game {
         }
     }
 
-    fn pull_well(&mut self, well: Impact, step: f32, level: f32) {
-        self.gpu_swarm.well(well.pos, well.radius);
+    fn pull_well(&mut self, pos: Vec2, radius: f32, step: f32, level: f32) {
+        self.gpu_swarm.well(pos, radius);
         // Integrate an inward and a tangential component, with a softer core.
         // The local tangent is evaluated at each enemy so it works over poles.
         let mut moved = false;
-        let center = globe_normal(well.pos);
+        let center = globe_normal(pos);
         let cached = !self.spatial_dirty && self.spatial_count == self.enemies.len();
         for (i, e) in self.enemies.iter_mut().enumerate() {
             if e.hp <= 0.0 {
                 continue;
             }
             let n = if cached { self.spatial.normal(i) } else { globe_normal(e.pos) };
-            if n.distance_squared(center) * GLOBE_RADIUS.powi(2) > (well.radius + e.radius).powi(2) {
+            if n.distance_squared(center) * GLOBE_RADIUS.powi(2) > (radius + e.radius).powi(2) {
                 continue;
             }
             let frame = GlobeFrame::from_pos(e.pos);
             let inward = frame.delta_to_normal(center);
             let d = inward.length();
-            if d > well.radius + e.radius || d < 1.0 {
+            if d > radius + e.radius || d < 1.0 {
                 continue;
             }
             let flow = inward / d.max(45.0);
@@ -475,6 +474,7 @@ impl Game {
         for timer in &mut self.fusion.attacks.cooldowns {
             *timer -= attack_dt;
         }
+        self.update_convergence(dt, tiers, haste);
         if tiers[TIDE] > 0 {
             self.eventide(dt, tiers[TIDE], tiers[SUN]);
         }
@@ -497,12 +497,13 @@ impl Game {
         }
         self.fusion.attacks.impacts.retain_mut(|fx| {
             fx.age += dt;
-            fx.age < fx.duration()
+            fx.age < fx.duration
         });
     }
 
     pub(in crate::game) fn draw_fusions(&mut self) {
         self.draw_ascended();
+        self.draw_convergence();
         let a = &self.fusion.attacks;
         for fx in &a.impacts {
             let p = self.camera_project(fx.pos);
@@ -516,7 +517,7 @@ impl Game {
                 b,
                 a: 0.96,
                 glow: 1.5,
-                shape: fx.shape as f32 + (fx.age / fx.duration()).min(0.999),
+                shape: fx.shape as f32 + (fx.age / fx.duration).min(0.999),
             });
         }
         for i in 0..a.teeth {

@@ -2,11 +2,15 @@
 /// <reference types="vite/client" />
 import type { Game } from '../wasm/prism.js';
 import type { VisualQuality } from './renderer.js';
-import { SwarmBudget, MAX_SWARM } from './swarmBudget.js';
+import { SwarmBudget, poolSize } from './swarmBudget.js';
 import code from './swarm.wgsl?raw';
 
-const BODY_BYTES = 32;
+const BODY_BYTES = 12;
+const CONTACT_BYTES = 8;
 const REPORT_BYTES = 12;
+// The feedback packet is followed by drawIndirect's four u32 arguments
+// and a list of visible fighter IDs. Only the first 12 bytes return to Rust.
+const DRAW_ARGS = new Uint32Array([4, 0, 0, 0]);
 const TILES = 60 * 60;
 const MAX_ATTACKS = 4096;
 const PASSES = ['histogram', 'prescan', 'scanBlocks', 'scatter', 'maskAttacks', 'advance'] as const;
@@ -16,6 +20,7 @@ const format = new Intl.NumberFormat('en-US');
 interface Resources {
   live: GPUBuffer;
   sorted: GPUBuffer;
+  report: GPUBuffer;
   simulation: GPUBindGroup;
   fighters: GPUBindGroup;
   capacity: number;
@@ -52,7 +57,6 @@ async function initialize(device: GPUDevice, canvas: HTMLCanvasElement) {
   const frame = alloc(80, flags.UNIFORM | flags.COPY_DST);
   const bins = alloc(512 * 512 * U32);
   const sums = alloc(1024 * U32);
-  const report = alloc(REPORT_BYTES, storage | flags.COPY_SRC);
   const readback = alloc(REPORT_BYTES, flags.MAP_READ | flags.COPY_DST);
   const attacks = alloc(MAX_ATTACKS * 32);
   const masks = alloc(TILES * (MAX_ATTACKS / 32) * U32);
@@ -65,21 +69,27 @@ async function initialize(device: GPUDevice, canvas: HTMLCanvasElement) {
   // Only reserve a few thousand bodies at startup. Grow geometrically, keeping
   // persistent identities and health on the device throughout the copy.
   function allocate(encoder: GPUCommandEncoder, count: number, previous: number, old?: Resources) {
-    const capacity = Math.min(MAX_SWARM, 2 ** Math.ceil(Math.log2(Math.max(8192, count))));
+    const capacity = poolSize(count);
     const live = alloc(capacity * BODY_BYTES, storage | flags.COPY_SRC);
-    const sorted = alloc(capacity * BODY_BYTES);
-    if (old && previous) encoder.copyBufferToBuffer(old.live, 0, live, 0, previous * BODY_BYTES);
+    const sorted = alloc(capacity * CONTACT_BYTES);
+    const report = alloc(REPORT_BYTES + DRAW_ARGS.byteLength + capacity * U32,
+      storage | flags.COPY_SRC | flags.INDIRECT);
+    device.queue.writeBuffer(report, REPORT_BYTES, DRAW_ARGS);
+    if (old && previous) {
+      encoder.copyBufferToBuffer(old.live, 0, live, 0, Math.min(count, previous) * BODY_BYTES);
+      encoder.copyBufferToBuffer(old.report, 0, report, 0, REPORT_BYTES);
+    }
     const simulation = device.createBindGroup({
       layout: bindings,
       entries: [frame, live, sorted, bins, sums, report, attacks, masks, sparks].map((b, i) => entry(i, b)),
     });
     const fighters = device.createBindGroup({
-      layout: fighter.getBindGroupLayout(0), entries: [entry(0, frame), entry(9, live)],
+      layout: fighter.getBindGroupLayout(0), entries: [entry(0, frame), entry(9, live), entry(11, report)],
     });
-    return { capacity, live, sorted, simulation, fighters };
+    return { capacity, live, sorted, report, simulation, fighters };
   }
   return {
-    device, context, allocate, frame, attacks, report, readback, sparks, bins, fighter, burst, flashes,
+    device, context, allocate, frame, attacks, readback, sparks, bins, fighter, burst, flashes,
     histogram, prescan, scanBlocks, scatter, maskAttacks, advance,
   };
 }
@@ -98,6 +108,7 @@ export class Swarm {
   private epoch = 0;
   private tick = 0;
   private backlog = 0;
+  private underused = 0;
   private pending = false;
   private nextRead = 0;
   private nextDisplay = 0;
@@ -141,12 +152,14 @@ export class Swarm {
     this.feedback = undefined;
   }
 
-  reset() {
+  reset(practice = false) {
     ++this.epoch;
     this.pools?.live.destroy();
     this.pools?.sorted.destroy();
+    this.pools?.report.destroy();
     this.pools = undefined;
-    this.budget.reset();
+    this.budget.reset(practice);
+    this.underused = 0;
     this.feedback = undefined;
     this.count = this.tick = this.peak = this.nextRead = this.nextDisplay = 0;
     this.enabled = false;
@@ -222,13 +235,22 @@ export class Swarm {
     if (n) queue.writeBuffer(g.attacks, 0, memory.buffer, game.swarm_attacks_ptr(), n * 32);
     const encoder = g.device.createCommandEncoder();
     const old = this.pools;
-    const pool = this.pools = old && old.capacity >= count ? old : g.allocate(encoder, count, this.count, old);
+    // Release oversized buffers after sustained pressure or a manual
+    // quality change. Keep slack for a rebound without another copy.
+    this.underused = old && old.capacity >= 500_000 && count < old.capacity / 4
+      ? this.underused + Math.min(wall, .1) : 0;
+    if (!old || old.capacity < count || this.underused >= 5) {
+      this.pools = g.allocate(encoder, this.underused >= 5 ? count * 2 : count, this.count, old);
+      this.underused = 0;
+    }
+    const pool = this.pools!;
     if (!this.tick) {
-      encoder.clearBuffer(g.report);
+      encoder.clearBuffer(pool.report, 0, REPORT_BYTES);
       encoder.clearBuffer(g.sparks);
     } else {
       encoder.clearBuffer(g.sparks, (this.tick % 8) * TILES * U32, TILES * U32);
     }
+    encoder.clearBuffer(pool.report, REPORT_BYTES + U32, U32);
     encoder.clearBuffer(g.bins);
     const groups = Math.ceil(count / 128);
     const sim = encoder.beginComputePass();
@@ -247,7 +269,7 @@ export class Swarm {
     }] });
     pass.setPipeline(g.fighter);
     pass.setBindGroup(0, pool.fighters);
-    pass.draw(4, count);
+    pass.drawIndirect(pool.report, REPORT_BYTES);
     if (!reduced) {
       pass.setPipeline(g.burst);
       pass.setBindGroup(0, g.flashes);
@@ -258,14 +280,15 @@ export class Swarm {
     // Never block the game on mapAsync. Pause, draft and death screens
     // leave the counters intact until the next unpaused simulation step.
     if (read) {
-      encoder.copyBufferToBuffer(g.report, 0, g.readback, 0, REPORT_BYTES);
-      encoder.clearBuffer(g.report);
+      encoder.copyBufferToBuffer(pool.report, 0, g.readback, 0, REPORT_BYTES);
+      encoder.clearBuffer(pool.report, 0, REPORT_BYTES);
       this.nextRead = time + .056;
     }
     queue.submit([encoder.finish()]);
     if (old && old !== pool) {
       old.live.destroy();
       old.sorted.destroy();
+      old.report.destroy();
     }
     this.backlog++;
     void queue.onSubmittedWorkDone().then(() => --this.backlog, err => this.disable(err));

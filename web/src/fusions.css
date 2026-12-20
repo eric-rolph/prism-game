@@ -50,6 +50,22 @@
 .fusion-summary { flex-wrap:wrap; gap:6px 16px; margin: 10px 0; text-transform:none; }
 .fusion-summary div { flex-basis:100%; color:#d4e5ff; }
 .fusion-summary span { font-weight:700; font-size:13px; }
+#convergence:not([hidden]) {
+  position:relative; display:flex; align-items:center; gap:8px; padding:6px 7px 8px;
+  color:white; text-transform:uppercase; font-size:11px; letter-spacing:1.1px;
+  background:linear-gradient(90deg,#060b20f2,#131035b8,transparent);
+}
+#convergence span { display:flex; gap:3px; }
+#convergence svg { display:block; height:17px; width:17px; }
+#convergence i { position:absolute; inset:auto 0 0; height:3px; transform-origin:left; }
+#convergence.collapse { color:#ffefae; letter-spacing:.6px; }
+#convergence.firing { text-shadow:0 0 8px #fff9b1; background:#222047e6; }
+#convergence.firing i { box-shadow:0 0 9px #f7e5ff; }
+@media (max-width:800px), (max-height:550px) {
+  #convergence:not([hidden]) { font-size:9px; letter-spacing:0; padding:3px 0 5px; gap:4px; }
+  #convergence svg { width:12px; height:12px; }
+}
+@media (max-width:480px) { #convergence span { display:none; } }
 .fusion-reward svg, .fusion-summary svg { width:19px; height:19px; }
 @media (max-width:950px), (max-height:760px) {
   #levelup { padding: 10px 12px; gap: 10px; }
