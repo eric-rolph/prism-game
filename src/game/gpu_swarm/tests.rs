@@ -131,7 +131,7 @@ fn swarm_kills_remain_exact_past_four_billion_across_the_web_bridge() {
 
 #[test]
 fn xp_is_density_normalized_and_rate_limited_without_tactical_credit() {
-    for active in [100_000, 400_000, 2_000_000, 10_000_000] {
+    for active in [100_000, 400_000, 2_000_000, 10_000_000, 20_000_000] {
         let mut g = game();
         g.rank = 10;
         g.gpu_swarm.take_xp(2.0);

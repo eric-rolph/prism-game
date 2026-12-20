@@ -1519,6 +1519,11 @@ async function main(): Promise<void> {
 
   const frame = (now: number): void => {
     const wall = Math.max(0, (now - last) / 1000);
+    if (isStarted && !isPaused && !modalShown && !deathShown && swarm.shouldDefer(wall)) {
+      // Keep 'last' and the FPS counter tied to actual game frames.
+      requestAnimationFrame(frame);
+      return;
+    }
     const rawDt = Math.min(wall, 1 / 30);
     last = now;
     if (isPaused || modalShown || deathShown) {
