@@ -198,6 +198,11 @@ fn distance2(p:vec2f, a:Attack)->f32 {
   return dot(delta,delta);
 }
 
+// Late volleys need at most nine 32-bit words. The header selects only
+// their nonempty words. Retain the full scan for larger early-game fans.
+const lethal = 0x80000000u;
+var<workgroup> summary:atomic<u32>;
+
 // One bit per attack per tile. Include half the tile diagonal, the
 // maximum step (460/30 + 2.1), and the largest enemy radius.
 @compute @workgroup_size(32)
@@ -205,6 +210,7 @@ fn maskAttacks(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_inde
   let tile=group.x;
   let center=vec2f(f32(tile%tiles),f32(tile/tiles))*64.+32.-origin;
   let words=(u.attacks+31u)/32u;
+  var covered=0u;
   for(var w=lane;w<words;w+=32u) {
     var bits=0u;
     for(var j=0u;j<32u;j++) {
@@ -214,9 +220,26 @@ fn maskAttacks(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_inde
       let reach=a.radius+66.;
       let inner=max(0.,a.inner-66.);
       let d=distance2(center,a);
-      if(d<=reach*reach && d>=inner*inner){bits|=1u<<j;}
+      if(d>reach*reach || d<inner*inner){continue;}
+      bits|=1u<<j;
+
+      // All possible start points are within 45.26 px of the tile center.
+      // The swept hit margin covers the midpoint's displacement. Never
+      // shortcut a partial tile, the hole of a ring or a pull-only well.
+      // HP < 198, and disc falloff always leaves at least 45% damage.
+      let needed=select(198.,441.,a.kind==1. || a.kind==4.);
+      let outer=a.radius-46.;
+      let hole=a.inner+46.;
+      if(a.kind!=3. && a.damage>=needed && outer>=0. && d<=outer*outer
+          && (a.inner<=0. || d>=hole*hole)){covered=lethal;}
     }
-    masks[tile*words+w]=bits;
+    masks[tileCount+tile*words+w]=bits;
+    if(words<=31u && bits!=0u){covered|=1u<<w;}
+  }
+  if(words<=31u){
+    if(covered!=0u){atomicOr(&summary,covered);}
+    workgroupBarrier();
+    if(lane==0u){masks[tile]=atomicLoad(&summary);}
   }
 }
 
@@ -237,13 +260,30 @@ fn chainDamage(p:vec2f)->f32 {
   }
   return 0.;
 }
+fn replaceFighter(id:u32, tile:u32, p:vec2f)->Body {
+  atomicAdd(&groupKills,1u);
+  atomicStore(&sparks[(u.tick%8u)*tileCount+tile],pack2x16float(p));
+  let fresh=spawn(id,false);
+  live[id]=encode(fresh);
+  return fresh;
+}
+
 fn simulate(i:u32)->Body {
   // The scatter is a permutation. This invocation is the sole reader
   // and writer of live[tag]. All neighbors come from the frozen snapshot.
   let sample=sorted[i];
   let id=sample.tagRadius&0xffffffu;
+  let p=position(sample.xy);
+  let tile=tileOf(p);
+  let words=(u.attacks+31u)/32u;
+  var present=0u;
+  var w=0u;
+  if(words>0u && words<=31u){
+    present=masks[tile];
+    if((present&lethal)!=0u){return replaceFighter(id,tile,p);}
+    w=countTrailingZeros(present); // 32 for an empty tile.
+  }
   var e=decode(live[id],hullRadius(sample.tagRadius>>24u),id);
-  let p=e.pos;
   let c=cell(p);
   let lo=max(c,vec2u(1u))-1u;
   let hi=min(c+1u,vec2u(side-1u));
@@ -298,10 +338,8 @@ fn simulate(i:u32)->Body {
   let center=(p+next)*.5;
   let margin=e.radius+halfStep;
   var damage=chainDamage(p);
-  let tile=tileOf(p);
-  let words=(u.attacks+31u)/32u;
-  for(var w=0u;w<words && damage<e.hp;w++){
-    var bits=masks[tile*words+w];
+  while(w<words && damage<e.hp){
+    var bits=masks[tileCount+tile*words+w];
     while(bits!=0u && damage<e.hp){
       let k=w*32u+countTrailingZeros(bits);
       bits &= bits-1u;
@@ -319,12 +357,14 @@ fn simulate(i:u32)->Body {
       }
       damage+=a.damage*select(1.,strength,a.kind==1.||a.kind==4.);
     }
+    if(words<=31u){
+      present &= present-1u;
+      w=countTrailingZeros(present);
+    } else { w++; }
   }
   e.hp-=damage;
   if(e.hp<=0.){
-    atomicAdd(&groupKills,1u);
-    atomicStore(&sparks[(u.tick%8u)*tileCount+tile],pack2x16float(p));
-    e=spawn(e.tag,false);
+    return replaceFighter(e.tag,tile,p);
   } else {
     e.pos=next;
     e.flash=select(max(0.,e.flash-8.*u.dt),1.,damage>0.);

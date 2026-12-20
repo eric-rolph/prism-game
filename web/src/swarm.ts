@@ -59,7 +59,8 @@ async function initialize(device: GPUDevice, canvas: HTMLCanvasElement) {
   const sums = alloc(1024 * U32);
   const readback = alloc(REPORT_BYTES, flags.MAP_READ | flags.COPY_DST);
   const attacks = alloc(MAX_ATTACKS * 32);
-  const masks = alloc(TILES * (MAX_ATTACKS / 32) * U32);
+  // One summary per tile, followed by a bit for each local attack.
+  const masks = alloc(TILES * (1 + MAX_ATTACKS / 32) * U32);
   const sparks = alloc(8 * TILES * U32);
   const entry = (binding: number, buffer: GPUBuffer) => ({ binding, resource: { buffer } });
   const flashes = device.createBindGroup({

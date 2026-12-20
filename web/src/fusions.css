@@ -57,7 +57,12 @@
 }
 #convergence span { display:flex; gap:3px; }
 #convergence svg { display:block; height:17px; width:17px; }
-#convergence i { position:absolute; inset:auto 0 0; height:3px; transform-origin:left; }
+/* Rasterize the gradient at full width. Only its scale changes as the
+   weapon charges, including its first near-zero frame at 25:00. */
+#convergence i {
+  position:absolute; inset:auto 0 0; height:3px; transform-origin:left;
+  will-change:transform;
+}
 #convergence.collapse { color:#ffefae; letter-spacing:.6px; }
 #convergence.firing { text-shadow:0 0 8px #fff9b1; background:#222047e6; }
 #convergence.firing i { box-shadow:0 0 9px #f7e5ff; }

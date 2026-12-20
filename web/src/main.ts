@@ -10,6 +10,7 @@ import { RiftOverlay } from './rifts.js';
 import init, { Game } from '../wasm/prism.js';
 import { Flights, SQUAD_STRIDE } from './fleet.js';
 import { Swarm } from './swarm.js';
+import { streamView } from './stream.js';
 import { Renderer, VisualQuality } from './renderer.js';
 import { Input } from './input.js';
 import { AudioManager } from './audio.js';
@@ -309,6 +310,12 @@ const buildRankSparklineSvg = (game: Game, minutesActive: number): string => {
     `</svg>`
   );
 };
+
+const SURGE_NAMES = ['', 'I · FOCUSED', 'II · AMPLIFIED', 'III · SUPERCHARGED', 'IV · HYPER-PRISM'];
+
+function updateText(element: HTMLElement, value: string) {
+  if (element.textContent !== value) element.textContent = value;
+}
 
 async function main(): Promise<void> {
   const canvasEl = document.getElementById('canvas');
@@ -671,13 +678,10 @@ async function main(): Promise<void> {
   let lastRunTelemetryText = '';
 
   const flights: Flights = { data: new Float32Array(0), count: 0, width: 1 };
-  let circlesPtr = -1;
   let circlesLen = 0;
   let circlesView: Float32Array = new Float32Array(0);
-  let beamsPtr = -1;
   let beamsLen = 0;
   let beamsView: Float32Array = new Float32Array(0);
-  let popupsPtr = -1;
   let popupsLen = 0;
   let popupsView: Float32Array = new Float32Array(0);
   let aimTargetsPtr = -1;
@@ -688,43 +692,24 @@ async function main(): Promise<void> {
     renderer.resetStats();
     flights.count = 0;
     flights.data = new Float32Array(0);
-    circlesPtr = -1; circlesLen = 0; circlesView = new Float32Array(0);
-    beamsPtr = -1; beamsLen = 0; beamsView = new Float32Array(0);
-    popupsPtr = -1; popupsLen = 0; popupsView = new Float32Array(0);
+    circlesLen = 0; circlesView = new Float32Array(0);
+    beamsLen = 0; beamsView = new Float32Array(0);
+    popupsLen = 0; popupsView = new Float32Array(0);
     aimTargetsPtr = -1; aimTargetsLen = 0; aimTargetsView = new Float32Array(0);
   };
 
   const refreshBuffers = (): void => {
-    const ptr = game.squads_ptr();
     flights.count = game.squads_len();
     // Thin the cosmetic wings as the independent front fills the arena.
     flights.width = Math.ceil(game.squad_width() / (1 + Math.min(4, swarm.active / 55_000)));
-    const len = flights.count * SQUAD_STRIDE;
-    if (flights.data.buffer !== memory.buffer || flights.data.byteOffset !== ptr || flights.data.length < len) {
-      // Hold a view across changing squad counts. bufferData reads just the
-      // active prefix. Rebind after Vec relocation or WASM memory growth.
-      flights.data = new Float32Array(memory.buffer, ptr, Math.min(Math.max(128, len * 2), (memory.buffer.byteLength - ptr) >>> 2));
-    }
-    const cPtr = game.circles_ptr();
-    const cLen = game.circles_len();
-    if (cPtr !== circlesPtr || cLen !== circlesLen || circlesView.buffer !== memory.buffer) {
-      circlesPtr = cPtr; circlesLen = cLen;
-      circlesView = cLen > 0 ? new Float32Array(memory.buffer, cPtr, cLen * CIRCLE_STRIDE_FLOATS) : new Float32Array(0);
-    }
-
-    const bPtr = game.beams_ptr();
-    const bLen = game.beams_len();
-    if (bPtr !== beamsPtr || bLen !== beamsLen || beamsView.buffer !== memory.buffer) {
-      beamsPtr = bPtr; beamsLen = bLen;
-      beamsView = bLen > 0 ? new Float32Array(memory.buffer, bPtr, bLen * BEAM_STRIDE_FLOATS) : new Float32Array(0);
-    }
-
-    const pPtr = game.popups_ptr();
-    const pLen = game.popups_len();
-    if (pPtr !== popupsPtr || pLen !== popupsLen || popupsView.buffer !== memory.buffer) {
-      popupsPtr = pPtr; popupsLen = pLen;
-      popupsView = pLen > 0 ? new Float32Array(memory.buffer, pPtr, pLen * POPUP_STRIDE_FLOATS) : new Float32Array(0);
-    }
+    flights.data = streamView(flights.data, memory, game.squads_ptr(), flights.count * SQUAD_STRIDE);
+    circlesLen = game.circles_len();
+    circlesView = streamView(circlesView, memory, game.circles_ptr(), circlesLen * CIRCLE_STRIDE_FLOATS);
+    beamsLen = game.beams_len();
+    beamsView = streamView(beamsView, memory, game.beams_ptr(), beamsLen * BEAM_STRIDE_FLOATS);
+    popupsLen = game.popups_len();
+    popupsView = streamView(popupsView, memory, game.popups_ptr(), popupsLen * POPUP_STRIDE_FLOATS);
+    // Touch hit testing uses the exact length of its target view.
 
     const aPtr = game.aim_targets_ptr();
     const aLen = game.aim_targets_len();
@@ -1846,45 +1831,36 @@ async function main(): Promise<void> {
     {
       aimHudEl.classList.toggle('ghost-alert', activeGhostId >= 0);
       aimHudEl.classList.toggle('deadeye-ready', overdriveCharge >= 1.0 || deadeyeActive);
-      aimTierValEl.textContent = `FOCUS ×${focusMult.toFixed(1)}`;
-      aimComboValEl.textContent = `DUELS ${duelsWon} · ◆ ${opticalStacks}`;
-      // Live Build-Scaling Resonance Surge Power-Up readout!
-      surgeWrapEl.className = surgeTier > 0 ? `tier-${surgeTier}` : '';
-      surgeFillEl.style.width = `${Math.round(surgeEnergyPct * 100)}%`;
+      const compact = viewW <= 800 || viewH <= 550;
+      updateText(aimTierValEl, `FOCUS ×${focusMult.toFixed(1)}`);
+      updateText(aimComboValEl, `DUELS ${duelsWon} · ◆ ${opticalStacks}`);
+      const tierClass = surgeTier > 0 ? `tier-${surgeTier}` : '';
+      if (surgeWrapEl.className !== tierClass) surgeWrapEl.className = tierClass;
+      const surge = `${Math.round(surgeEnergyPct * 100)}%`;
+      if (surgeFillEl.style.width !== surge) surgeFillEl.style.width = surge;
       if (surgeTier > 0) {
-        const tierNames = ['', 'I · FOCUSED', 'II · AMPLIFIED', 'III · SUPERCHARGED', 'IV · HYPER-PRISM'];
-        surgeLabelEl.textContent = `⚡ SURGE ${tierNames[surgeTier]}`;
-        surgeTierBadgeEl.textContent = `${Math.round(surgeEnergyPct * 100)}%`;
+        updateText(surgeLabelEl, compact ? `Surge ${surgeTier}` : `⚡ SURGE ${SURGE_NAMES[surgeTier]}`);
+        updateText(surgeTierBadgeEl, surge);
       }
 
-      const odPct = deadeyeActive ? Math.round(deadeyeTimerPct * 100) : Math.round(overdriveCharge * 100);
-      overdriveFillEl.style.width = `${odPct}%`;
+      const od = `${Math.round((deadeyeActive ? deadeyeTimerPct : overdriveCharge) * 100)}%`;
+      if (overdriveFillEl.style.width !== od) overdriveFillEl.style.width = od;
       overdriveFillEl.classList.toggle('ready', overdriveCharge >= 1.0 || deadeyeActive);
-      if (deadeyeActive) {
-        overdriveTextEl.textContent = `DEAD-EYE ACTIVE · LOCKS ${deadeyeLocks}/6`;
-        overdrivePctEl.textContent = `${odPct}%`;
-      } else if (overdriveCharge >= 1.0) {
-        overdriveTextEl.textContent = '★ DEAD-EYE READY [RMB / Q]';
-        overdrivePctEl.textContent = '100%';
-      } else {
-        overdriveTextEl.textContent = 'DEAD-EYE CHARGE [RMB / Q]';
-        overdrivePctEl.textContent = `${odPct}%`;
-      }
-
-      if (viewW <= 800 || viewH <= 550) {
-        overdriveTextEl.textContent = deadeyeActive ? `Locks ${deadeyeLocks}/6` : 'Dead-Eye';
-        if (surgeTier) surgeLabelEl.textContent = `Surge ${surgeTier}`;
-      }
+      const overdrive = compact ? (deadeyeActive ? `Locks ${deadeyeLocks}/6` : 'Dead-Eye')
+        : deadeyeActive ? `DEAD-EYE ACTIVE · LOCKS ${deadeyeLocks}/6`
+        : overdriveCharge >= 1.0 ? '★ DEAD-EYE READY [RMB / Q]' : 'DEAD-EYE CHARGE [RMB / Q]';
+      updateText(overdriveTextEl, overdrive);
+      updateText(overdrivePctEl, od);
       const shots = game.aim_shots();
-      aimAccValEl.textContent = shots > 0 ? `${Math.round((game.aim_hits() / shots) * 100)}% ACC` : 'READY';
+      updateText(aimAccValEl, shots > 0 ? `${Math.round((game.aim_hits() / shots) * 100)}% ACC` : 'READY');
       if (activeGhostId >= 0) {
         const g = ghostNet.getByIndex(activeGhostId);
-        aimDrillValEl.textContent = `⌖ ${g ? g.callsign : 'GHOST'}${activeGhostGolden ? ' ★ACE' : ' LOCK'}`;
+        updateText(aimDrillValEl, `⌖ ${g ? g.callsign : 'GHOST'}${activeGhostGolden ? ' ★ACE' : ' LOCK'}`);
       } else if (aimTargetsLen > 0) {
         const k = Math.round(aimTargetsView[3]!);
-        aimDrillValEl.textContent = k === 3 ? '⌖ BOSS WEAKPOINT' : k === 0 ? 'FLICK DUELIST' : k === 1 ? 'TRACK HUNTER' : 'TRI-CLONE SNIPER';
+        updateText(aimDrillValEl, k === 3 ? '⌖ BOSS WEAKPOINT' : k === 0 ? 'FLICK DUELIST' : k === 1 ? 'TRACK HUNTER' : 'TRI-CLONE SNIPER');
       } else {
-        aimDrillValEl.textContent = 'PRECISION LANCE';
+        updateText(aimDrillValEl, 'PRECISION LANCE');
       }
     }
 

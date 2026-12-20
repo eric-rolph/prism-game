@@ -10,7 +10,7 @@
 export const CIRCLE_VERT = `#version 300 es
 precision highp float;
 
-layout(location = 0) in vec2  a_quad;
+layout(location = 0) in vec4  a_quad;
 layout(location = 1) in vec2  a_center;
 layout(location = 2) in float a_radius;
 layout(location = 3) in vec4  a_color;
@@ -21,6 +21,7 @@ uniform vec2  u_resolution;
 uniform vec2  u_camera;
 uniform vec2  u_shake;
 uniform float u_arena_radius;
+uniform float u_ring_density;
 
 out vec2  v_uv;
 out vec4  v_color;
@@ -53,14 +54,17 @@ void main() {
   float pad = int(a_shape) == 4 ? 1.35 : 2.0;
   if ((a_shape >= 8.0 && a_shape < 12.0) || a_shape >= 22.0) pad = 1.16;
   if (a_shape == 0.0 && a_radius > 6.0) pad = 1.41;
-  float scaledR = a_radius * pad * sqrt(foreshorten);
-
-  vec2 world = proj + a_quad * scaledR;
+  float scaledR = a_radius * sqrt(foreshorten);
+  // The fragment shader discards outside 16 rim widths. Above these
+  // thresholds the entire surviving band fits in the octagonal strip.
+  bool annulus = int(a_shape) == 4 && a_radius >= 100.0 && scaledR * u_ring_density >= 90.0;
+  vec2 uv = annulus ? a_quad.zw : a_quad.xy * pad;
+  vec2 world = proj + uv * scaledR;
   vec2 ndc = (world + u_shake) / (u_resolution * 0.5);
   ndc.y = -ndc.y;
   gl_Position = vec4(ndc, 0.0, 1.0);
 
-  v_uv     = a_quad * pad;
+  v_uv     = uv;
   v_color  = a_color;
   v_glow   = a_glow;
   v_shape  = a_shape;
