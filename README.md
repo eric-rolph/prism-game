@@ -133,7 +133,7 @@ Each boss has a different pattern. When the countdown ends, be inside a mint rin
 
 ## Spectral WebGL2 Rendering Pipeline
 
-The sky shifts with the run. A ringed planet catches the light as the arena turns. Each enemy family has a distinct silhouette. Fusion shaders use the same clock as their damage, so the well contracts on impact even during Dead-Eye. Reduced quality pares back planetary effects, particles and beam detail.
+Stars drift across a nebula that changes color as the run heats up. Each enemy family has a distinct silhouette. Fusion shaders use the same clock as their damage, so the well contracts on impact even during Dead-Eye. Reduced quality pares back stars, particles and beam detail.
 
 - **Anti-Whiteout Chroma-Preserving Thin-Film Tone Mapping:** Replaces blinding additive whiteouts in 1,600-beam late-game storms with dynamic per-beam density attenuation (`u_beam_density`) and thin-film optical interference fringes so dense overlaps refract into vivid jewel filaments.
 - **4-Level Dual Kawase HDR Bloom Pyramid** (`1/2 → 1/4 → 1/8 → 1/16` down + 8-tap additive tent up) + temporal persistence + WebGL context loss/restore recovery.

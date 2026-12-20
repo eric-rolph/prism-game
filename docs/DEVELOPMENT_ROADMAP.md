@@ -11,7 +11,7 @@
 
 - All modes have four stackable fusion weapons. The [recipe guide](../README.md#build-a-fusion) covers tiers, pairing effects and pinned drafts. Classic and Daily Momentum now add 16% speed per level. Rush keeps 12%.
 - Drone pincers, curling columns and rings with escape lanes respond to clear speed and remaining hull. Late Rush adds armored escorts and interceptors. Scripted pilots can profile the four-weapon build with `cargo test --release swarm_pilot -- --ignored --nocapture`.
-- The WebGL2 arena has animated planetary lighting, new enemy silhouettes and distinct attack effects. Reduced quality cuts the most expensive layers. Short kill bursts have a separate counter and sound from the sustained streak.
+- The WebGL2 arena keeps the starfield and drifting nebula behind the action. The ringed planet and moon were removed to make enemies and weapon effects easier to see. Reduced quality cuts the most expensive layers. Short kill bursts have a separate counter and sound from the sustained streak.
 - In human playtests, check time to first fusion, whether players discover the paired attacks, how often they change pins and whether the final minute of Rush still asks for movement. Compare touch and keyboard runs at similar ranks.
 
 ## December 2026 release
