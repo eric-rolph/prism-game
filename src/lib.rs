@@ -275,8 +275,10 @@ impl Game {
     pub fn swarm_target(&mut self, x: f32, y: f32) {
         self.inner.swarm_target(x, y);
     }
-    pub fn swarm_kills(&self) -> u32 {
-        self.inner.swarm_kills()
+    // Keep this a JavaScript Number for HUD arithmetic and JSON run records.
+    // Exporting the native u64 directly would expose a BigInt.
+    pub fn swarm_kills(&self) -> f64 {
+        self.inner.swarm_kills() as f64
     }
     pub fn pressure(&self) -> f32 {
         self.inner.pressure()
