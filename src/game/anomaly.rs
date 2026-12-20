@@ -96,6 +96,7 @@ impl Game {
     }
 
     fn anomaly_cut(&mut self, start: Vec2, end: Vec2, width: f32, damage: f32) {
+        self.gpu_swarm.cut(start, end, width, damage);
         self.ensure_spatial_grid();
         let p = nearest_globe_delta(self.player.pos, start);
         let q = nearest_globe_delta(self.player.pos, end);

@@ -1,0 +1,114 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { MAX_SWARM, SwarmBudget } from '../web/src/swarmBudget.ts';
+
+function hold(budget, seconds, fps, backlog = 0, quality = 'high') {
+  let current;
+  for (let i = 0; i < seconds * fps; i++) {
+    current = budget.sample(1 / fps, 1500, false, quality, backlog);
+  }
+  return current;
+}
+
+describe('Independent swarm pressure', () => {
+  it('recovers after a rough startup on fast hardware and reacts to repeated stalls', () => {
+    const budget = new SwarmBudget();
+    hold(budget, 1, 40);
+    assert.equal(hold(budget, 15, 145), MAX_SWARM);
+    assert.equal(hold(budget, .5, 2), MAX_SWARM);
+    assert.ok(hold(budget, 1.5, 2) < MAX_SWARM / 4);
+  });
+
+  it('reaches the Classic and Endless milestones on a 60 Hz display', () => {
+    const budget = new SwarmBudget();
+    let previous = 0;
+    for (let i = 0; i <= 1600 * 60; i++) {
+      const time = i / 60;
+      const current = budget.sample(1 / 60, time, false, 'high', 1);
+      assert.ok(Number.isInteger(current) && current >= previous && current <= MAX_SWARM);
+      if (i === 0) assert.equal(current, 2_000);
+      if (time === 90) assert.equal(current, 100_000);
+      if (time === 780 || time === 900) assert.equal(current, 400_000);
+      if (time === 1050) assert.equal(current, 1_200_000);
+      if (time === 1200) assert.equal(current, 2_000_000);
+      if (time >= 1500) assert.equal(current, 3_000_000);
+      previous = current;
+    }
+  });
+
+  it('handles a busy 165 Hz pipeline throughout Rush without entering Endless', () => {
+    const budget = new SwarmBudget();
+    for (let i = 0; i <= 180 * 165; i++) {
+      const time = i / 165;
+      const current = budget.sample(1 / 165, time, true, 'high', 3);
+      if (time === 45) assert.equal(current, 100_000);
+      if (time >= 165) assert.equal(current, 400_000);
+    }
+    assert.equal(budget.sample(1 / 165, 1200, true, 'high', 2), 400_000);
+  });
+
+  it('ignores pause gaps, moderate clock jitter and isolated long frames', () => {
+    const budget = new SwarmBudget();
+    const peak = hold(budget, 10, 60);
+    assert.equal(peak, MAX_SWARM);
+    for (const dt of [0, -1, 3, .11, ...Array(150).fill([.016, .0174]).flat()]) {
+      assert.equal(budget.sample(dt, 1500, false, 'high', 1), peak);
+    }
+  });
+
+  it('responds to sustained late frames even when the average rate exceeds 60', () => {
+    const budget = new SwarmBudget();
+    const peak = hold(budget, 10, 120);
+    let previous = peak;
+    for (let i = 0; i < 240; i++) {
+      const next = budget.sample(i % 5 ? 1 / 120 : 1 / 40, 1500, false, 'high', 1);
+      assert.ok(next >= previous * .97);
+      previous = next;
+    }
+    assert.ok(previous < peak * .8);
+  });
+
+  it('backs off on a growing GPU queue and waits before probing again', () => {
+    const budget = new SwarmBudget();
+    const peak = hold(budget, 10, 120);
+    const pressured = hold(budget, 2, 120, 6);
+    assert.ok(pressured < peak / 2);
+    const low = hold(budget, 1, 120);
+    assert.ok(low <= pressured);
+    const recovered = hold(budget, 2, 120);
+    assert.ok(recovered > low && recovered < peak);
+  });
+
+  it('can fall back to hundreds, then start a new run without stale pressure', () => {
+    const budget = new SwarmBudget();
+    hold(budget, 10, 60);
+    const floor = hold(budget, 16, 30);
+    assert.ok(floor > 0 && floor < 1_000);
+    budget.reset();
+    assert.equal(budget.sample(1 / 60, 0, false, 'high', 0), 2_000);
+    assert.equal(hold(budget, 10, 60), MAX_SWARM);
+  });
+
+  it('keeps probes small when a 60 Hz device can only sustain a few thousand', () => {
+    const budget = new SwarmBudget();
+    let count = 2_000;
+    let elapsed = 0;
+    let slow = 0;
+    while (elapsed < 120) {
+      const dt = count <= 5_000 ? 1 / 60 : 1 / 30;
+      elapsed += dt;
+      if (elapsed > 10 && dt > .018) slow += dt;
+      count = budget.sample(dt, 1200, false, 'high', 0);
+    }
+    assert.ok(slow < 110 * .08);
+    assert.ok(count > 2_000);
+  });
+
+  it('honors explicit graphics limits and ramps up smoothly on a switch back', () => {
+    const budget = new SwarmBudget();
+    assert.equal(hold(budget, 10, 60, 1, 'balanced'), 100_000);
+    assert.equal(hold(budget, 1, 60, 1, 'reduced'), 25_000);
+    const high = budget.sample(1 / 60, 1200, false, 'high', 0);
+    assert.ok(high > 25_000 && high < 26_000);
+  });
+});

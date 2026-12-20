@@ -166,6 +166,8 @@ impl Game {
         for i in 0..3 {
             self.beams.push(bolt(nodes[i], nodes[(i + 1) % 3]));
         }
+        // The third gate clears the same 1,000 px radius in both populations.
+        self.gpu_swarm.cut(self.player.pos, self.player.pos, 1000.0, f32::MAX);
         let mut forks = 0;
         for enemy in &mut self.enemies {
             if enemy.hp <= 0.0 || globe_distance(self.player.pos, enemy.pos) > 1000.0 {

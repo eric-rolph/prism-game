@@ -9,6 +9,7 @@ import { drawBossChallenge } from './bossChallenge.js';
 import { RiftOverlay } from './rifts.js';
 import init, { Game } from '../wasm/prism.js';
 import { Flights, SQUAD_STRIDE } from './fleet.js';
+import { Swarm } from './swarm.js';
 import { Renderer, VisualQuality } from './renderer.js';
 import { Input } from './input.js';
 import { AudioManager } from './audio.js';
@@ -157,7 +158,8 @@ interface StoredRunSummary {
   rerolls?: number;
   aimTier?: number;
   aimDrills?: number;
-  maxObserved?: { enemies: number; circles: number; beams: number; sprites?: number };
+  maxObserved?: { enemies: number; circles: number; beams: number; sprites?: number; swarm?: number };
+  swarmKills?: number;
   synergies: string[];
   evolutions?: string[];
   topShards: StoredShard[];
@@ -433,6 +435,7 @@ async function main(): Promise<void> {
   }
 
   const renderer = new Renderer(canvas);
+  const swarm = new Swarm(getEl('swarm-layer') as HTMLCanvasElement, getEl('swarm-count'));
   const overlay = new OverlayRenderer(overlayCanvas);
   const rifts = new RiftOverlay();
   const input = new Input(canvas);
@@ -690,7 +693,8 @@ async function main(): Promise<void> {
   const refreshBuffers = (): void => {
     const ptr = game.squads_ptr();
     flights.count = game.squads_len();
-    flights.width = game.squad_width();
+    // Thin the cosmetic wings as the independent front fills the arena.
+    flights.width = Math.ceil(game.squad_width() / (1 + Math.min(4, swarm.active / 55_000)));
     const len = flights.count * SQUAD_STRIDE;
     if (flights.data.buffer !== memory.buffer || flights.data.byteOffset !== ptr || flights.data.length < len) {
       // Hold a view across changing squad counts. bufferData reads just the
@@ -782,6 +786,7 @@ async function main(): Promise<void> {
     playerCallsign = saveCallsign(callsignInputEl.value);
     callsignInputEl.value = playerCallsign;
     currentSeed = seed >>> 0;
+    swarm.reset();
     game.free();
     game = new Game(viewW, viewH, currentSeed);
     game.set_prism_core(selectedCore);
@@ -841,6 +846,7 @@ async function main(): Promise<void> {
   btnPlay.addEventListener('click', launch);
 
   const returnToLobby = (): void => {
+    swarm.reset();
     isStarted = isPaused = modalShown = deathShown = false;
     for (const layer of [pauseMenuEl, deathScreenEl, levelupEl]) layer.classList.remove('shown');
     hudEl.classList.add('hidden');
@@ -899,6 +905,7 @@ async function main(): Promise<void> {
         `<span>${formatCompact(dps)} DPS · PEAK ×${game.peak_kill_streak()}</span>` +
       `</div>` +
       `<div style="color:#ffaf9b;margin-bottom:8px">Pressure ${Math.floor(game.pressure()*100)}% · Move out of the red lanes or dash when the dotted lines meet.</div>` +
+      (swarm.active ? `<div style="color:#ffc399;margin-bottom:8px">Swarm · ${swarm.active.toLocaleString()} active · ${game.swarm_kills().toLocaleString()} destroyed</div>` : '') +
       treasureSummary(game, true) + fusionSummary(game) + shardBars + synLine + evoLine + aimLine +
       `<div class="pause-perks">${OPTICAL_PERKS.map((perk, i) =>
         `<span style="color:${game.optical_stacks() >= [3, 7, 12, 20][i]! ? perk.color : '#8396b8'}">${[3, 7, 12, 20][i]} · ${escapeHtml(perk.name)}</span>`,
@@ -1290,8 +1297,10 @@ async function main(): Promise<void> {
         enemies: game.max_enemies_observed(),
         circles: game.max_circles_observed(),
         sprites: renderer.peakSprites,
+        swarm: swarm.peak,
         beams: game.max_beams_observed(),
       },
+      swarmKills: game.swarm_kills(),
       synergies: activeSynergies,
       evolutions: activeEvolutions,
       loadout: treasureNames(game),
@@ -1351,6 +1360,7 @@ async function main(): Promise<void> {
           ? `<div class="dossier-row"><span class="dossier-label">AIM MASTERY</span><span class="dossier-val" style="color:#ffd95e">TIER ${game.aim_tier()} · ${aimAcc}% ACC · PEAK ×${game.peak_aim_combo()}</span></div>`
           : '') +
         `<div class="dossier-row"><span class="dossier-label">PEAK LOAD</span><span class="dossier-val">${game.max_enemies_observed().toLocaleString()} FOES · ${renderer.peakSprites.toLocaleString()} SPRITES</span></div>` +
+      (swarm.peak ? `<div class="dossier-row"><span class="dossier-label">SWARM</span><span class="dossier-val">${swarm.peak.toLocaleString()} PEAK · ${game.swarm_kills().toLocaleString()} DESTROYED</span></div>` : '') +
         (deathCause ? `<div class="dossier-row"><span class="dossier-label">FINAL BLOW</span><span class="dossier-val" style="color:#ff6b8b">${escapeHtml(deathCause)}</span></div>` : '') +
         `<div class="best-run-panel"><div class="recap-section-title" style="margin-bottom:4px">${!storageOk ? 'SCORE NOT SAVED' : isNewBest ? '★ NEW PERSONAL BEST' : rush ? 'RIFT RUSH RECORDS' : '15 MIN RECORDS'}</div>${lbHtml}</div>` +
       `</div>`;
@@ -1397,6 +1407,7 @@ async function main(): Promise<void> {
       `Score: ${game.score()} | Time: ${timeStr} | Rank: ${game.rank()} | Kills: ${game.kills_total()} (Peak ×${peakStreak})\n` +
       `Build · ${[summary.loadout!.rule,...summary.loadout!.branches,...summary.loadout!.artifacts].join(' / ')}\n` +
       `Peak foes: ${game.max_enemies_observed()} | Peak sprites: ${renderer.peakSprites}\n` +
+      (swarm.peak ? `Peak swarm: ${swarm.peak} | Swarm destroyed: ${game.swarm_kills()}\n` : '') +
       `Avg DPS: ${Math.round(avgDps)} | Bosses: ${bossKills} | ${rush ? `Links: ${game.rush_links()}` : `Obelisks: ${obelisksCap}`} | Ghost Duels: ${duelsWon} (${opticalStacks} Optical Stacks)\n` +
       `Aim Tier: ${game.aim_tier()} (${aimAcc}% acc, Peak ×${game.peak_aim_combo()}) | Shards: ${shardText || 'none'}`;
   };
@@ -1504,7 +1515,8 @@ async function main(): Promise<void> {
   const keyboardHints = titleKeys.innerHTML;
 
   const frame = (now: number): void => {
-    const rawDt = Math.max(0, Math.min((now - last) / 1000, 1 / 30));
+    const wall = Math.max(0, (now - last) / 1000);
+    const rawDt = Math.min(wall, 1 / 30);
     last = now;
 
     input.setPlaying(isStarted && !isPaused && !modalShown && !deathShown);
@@ -1621,7 +1633,10 @@ async function main(): Promise<void> {
     game.set_overdrive_input(overdrivePressed);
     game.set_aim_input(aim.offsetX, aim.offsetY, aim.active || input.usingTouch(), aim.clicked && !modalShown && !deathShown, aim.held && !modalShown && !deathShown);
     if (!modalShown && !deathShown) renderer.sampleFrame(rawDt);
+    swarm.beforeUpdate(game);
+    const before = game.timer();
     game.update(simDt);
+    swarm.step(game, memory, game.timer() - before, wall, viewW, viewH, renderer.getQuality());
     // Refresh WASM typed-array views immediately after update() so aimTargetsView
     // and all render buffers reflect any Vec reallocation or memory growth.
     refreshBuffers();
@@ -1675,8 +1690,8 @@ async function main(): Promise<void> {
       const curMaxHp = game.max_hp();
       const musicLowHp = curMaxHp > 0 ? Math.max(0, (0.35 - curHp / curMaxHp) / 0.35) : 0;
       const enemyDensity = Math.min(1, game.pressure() * .66 + game.enemy_count() / 480);
-      const burst = overlay.tallyKills(game.kills_total(), rawDt, renderer.getQuality() === 'reduced');
-      if (burst) audio.playKillBurst(burst);
+      const burst = overlay.tallyKills(game.kills_total() + game.swarm_kills(), rawDt, renderer.getQuality() === 'reduced');
+      if (burst) audio.playKillBurst(Math.min(5, burst));
       audio.tick(
         rawDt,
         game.audio_beam_count(),

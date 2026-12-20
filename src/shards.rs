@@ -571,7 +571,7 @@ pub fn compose_salvo(
     enemies: &[Enemy],
     inventory: &Inventory,
 ) -> Vec<BeamRequest> {
-    compose_salvo_tracking(player_pos, target, inventory, |pos| nearest_enemy_pos(pos, enemies))
+    compose_salvo_tracking(player_pos, target, inventory, false, |pos| nearest_enemy_pos(pos, enemies))
 }
 
 /// Compose one salvo. Only refracted beams query the target index.
@@ -579,6 +579,7 @@ pub fn compose_salvo_tracking(
     player_pos: Vec2,
     target: Vec2,
     inventory: &Inventory,
+    compact: bool,
     nearest: impl Fn(Vec2) -> Option<Vec2>,
 ) -> Vec<BeamRequest> {
     let base_dir = (target - player_pos).normalize_or_zero();
@@ -672,6 +673,7 @@ pub fn compose_salvo_tracking(
         nearest,
         inventory.level(ShardKind::Refract),
         homing_boost,
+        compact,
     );
 
     // Mirror level 5+: add 32 equally-spaced ring beams at reduced damage.
@@ -816,12 +818,18 @@ fn apply_refract(
     nearest: impl Fn(Vec2) -> Option<Vec2>,
     level: u8,
     homing_boost: bool,
+    compact: bool,
 ) {
     if level == 0 {
         return;
     }
-    let segments = level as usize * 2; // 2, 4, 6, 8, 10, 12
-    let blend = if homing_boost { 0.65 } else { 0.35 };
+    // Concentrate the extra tracking into the two retained segments. Keep
+    // Refract levels and the Tracking Echo synergy effective in long runs.
+    let segments = if compact { 2 } else { level as usize * 2 };
+    let mut blend = if homing_boost { 0.65 } else { 0.35 };
+    if compact {
+        blend += (1.0 - blend) * (level - 1) as f32 * 0.08;
+    }
     for b in beams {
         let delta = b.end - b.start;
         let full_len = delta.length();

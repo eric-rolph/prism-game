@@ -254,6 +254,30 @@ impl Game {
     pub fn squad_width(&self) -> usize {
         self.inner.squad_width()
     }
+    pub fn set_swarm_active(&mut self, enabled: bool) {
+        self.inner.set_swarm_active(enabled);
+    }
+    pub fn swarm_attacks_ptr(&self) -> *const f32 {
+        self.inner.swarm_attacks().as_ptr().cast()
+    }
+    pub fn swarm_attacks_len(&self) -> usize {
+        self.inner.swarm_attacks().len()
+    }
+    pub fn swarm_shift_x(&self) -> f32 {
+        self.inner.swarm_shift().x
+    }
+    pub fn swarm_shift_y(&self) -> f32 {
+        self.inner.swarm_shift().y
+    }
+    pub fn swarm_feedback(&mut self, kills: u32, contacts: u32, active: u32) {
+        self.inner.swarm_feedback(kills, contacts, active);
+    }
+    pub fn swarm_target(&mut self, x: f32, y: f32) {
+        self.inner.swarm_target(x, y);
+    }
+    pub fn swarm_kills(&self) -> u32 {
+        self.inner.swarm_kills()
+    }
     pub fn pressure(&self) -> f32 {
         self.inner.pressure()
     }

@@ -54,7 +54,7 @@ fn indexed_homing_agrees_with_linear_search_at_overflow_and_ties() {
         e.pos = origin + g.spatial.local_pos(i);
     }
     let reference = compose_salvo(origin, target, &locals, &g.inventory);
-    let actual = crate::shards::compose_salvo_tracking(origin, target, &g.inventory, |p| {
+    let actual = crate::shards::compose_salvo_tracking(origin, target, &g.inventory, false, |p| {
         g.spatial
             .nearest(p - origin, |i| g.enemies[i].hp > 0.0)
             .map(|i| origin + g.spatial.local_pos(i))
