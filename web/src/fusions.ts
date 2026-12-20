@@ -37,15 +37,67 @@ function linkText(id: number): string {
     'Every gravity well explodes into a ring of suns.';
 }
 
-export function fusionSummary(game: Game): string {
+// Keep the cast order in sync with Combo in fusion/convergence.rs.
+const COMBOS: [string, number[]][] = [
+  ['Arc Saw', [0, 1]], ['Solar Tempest', [0, 2]], ['Ion Vortex', [0, 3]],
+  ['Helix Flare', [1, 2]], ['Tidal Shear', [1, 3]], ['Total Eclipse', [2, 3]],
+  ['Prism Collapse', [0, 1, 2, 3]],
+];
+
+export function createConvergence(fire: (pair: number[]) => void) {
+  const meter = document.getElementById('convergence')!;
+  const icons = meter.querySelector('span')!;
+  const name = meter.querySelector('b')!;
+  const bar = meter.querySelector('i')!;
+  let last = -1, casts = 0, charge = -1;
+  return {
+    reset() {
+      last = charge = -1;
+      casts = 0;
+      meter.hidden = true;
+      meter.classList.remove('firing');
+    },
+    update(game: Game) {
+      const id = game.convergence_id();
+      const combo = COMBOS[id];
+      if (!combo) { meter.hidden = true; return; }
+      const [title, pair] = combo;
+      if (last !== id) {
+        last = id;
+        meter.hidden = false;
+        name.textContent = title;
+        const colors = pair.map(i => WEAPONS[i]!.color);
+        icons.innerHTML = pair.map((i,j) => `<em style="color:${colors[j]}">${icon(i)}</em>`).join('');
+        bar.style.background = `linear-gradient(90deg,${colors.join(',')})`;
+        meter.classList.toggle('collapse', pair.length === 4);
+      }
+      const progress = game.convergence_charge();
+      if (charge !== progress) {
+        bar.style.transform = `scaleX(${progress})`;
+        if ((progress === 1) !== (charge === 1)) meter.classList.toggle('firing', progress === 1);
+        charge = progress;
+      }
+      if (casts !== game.convergence_casts()) {
+        casts = game.convergence_casts();
+        fire(pair);
+      }
+    },
+  };
+}
+
+export function fusionSummary(game: Game, paused = false): string {
   const weapons = WEAPONS.map(({name,color}, id) => {
     const tier = game.fusion_tier(id);
     return tier ? `<span style="color:${color}">${icon(id)} ${branchName(game,id) || name} ${ROMAN[tier]}</span>` : '';
   }).join('');
-  if (!weapons) return '';
+  const finale = game.timer() >= 1500 && game.is_endless()
+    ? `<div><b>Gauntlet · ${game.finale_kills()}/5 defeated · ${game.convergence_casts()} combos</b></div>` : '';
+  const hint = paused && game.is_endless()
+    ? '<div>At 25:00, tier II pairs combine automatically. Dash to add 20% charge or reflect a barrage at impact. Reach tier III on all four by 29:00 for Prism Collapse.</div>' : '';
+  if (!weapons && !finale && !hint) return '';
   const links = [0,2].filter(id => game.fusion_tier(id) && game.fusion_tier(id+1))
     .map(id => `<div>${linkText(id)}</div>`).join('');
-  return `<div class="fusion-summary">${weapons}${links}</div>`;
+  return `<div class="fusion-summary">${weapons}${links}${finale}${hint}</div>`;
 }
 
 export function fusionReward(game: Game, slot: number): string {
@@ -161,5 +213,7 @@ export function createFusions(current: () => Game, shards: {name:string}[], sele
   }
 
   const announced = new Uint8Array(WEAPONS.length);
-  return {refresh, cycle, announce, reset: () => announced.fill(0)};
+  return {refresh, cycle, announce, reset: () => {
+    WEAPONS.forEach((_, i) => { announced[i] = current().fusion_tier(i); });
+  }};
 }

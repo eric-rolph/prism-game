@@ -80,6 +80,19 @@ export class FusionAudio {
     }
   }
 
+  public convergence(pair: number[]): void {
+    const t = this.ctx.currentTime;
+    const [root, third, fifth] = this.chord();
+    pair.forEach((id, i) => this.signature(id, t + i * .078, root, fifth, .69));
+    if (pair.length === 4) {
+      // Follow the inward spiral with a chord on the last impact.
+      this.voice(t, 'triangle', root * .5, fifth * 2, .86, .1, 0, .66);
+      this.voice(t + .9, 'sine', root, root / 6, .57, .26);
+      this.voice(t + .9, 'triangle', third * 2, third * 2, .57, .084, -.56);
+      this.voice(t + .9, 'triangle', fifth * 2, fifth * 2, .57, .084, .56);
+    }
+  }
+
   public burst(tier: number): void {
     const t = this.ctx.currentTime;
     if (t < this.nextAccent) return;

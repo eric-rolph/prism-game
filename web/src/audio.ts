@@ -256,6 +256,10 @@ export class AudioManager {
     if (!this.sfxMuted) this.fusions?.unlock(id, tier);
   }
 
+  public playConvergence(pair: number[]): void {
+    if (!this.sfxMuted) this.fusions?.convergence(pair);
+  }
+
   public playKillBurst(tier: number): void {
     if (!this.sfxMuted) this.fusions?.burst(tier);
   }

@@ -161,7 +161,16 @@
 .routes.summary i { width: 10px; height: 10px; }
 #hud:not(.rush) #route-progress { display: none; }
 #hud.rush #boss-hud { top: 92px; }
+#hud:has(#endless-badge.shown) #boss-hud { top: 94px; }
+#hud:has(#endless-badge.shown) #timer-wrap,
+#hud:has(#endless-badge.shown) #boss-name {
+  background: radial-gradient(ellipse at center, #030519c9 25%, transparent 74%);
+}
+#endless-badge.shown { color: #ffe8ad; letter-spacing: 2px; font-size: 10px; text-shadow: 0 1px 3px #000; }
 @media (max-width: 800px), (max-height: 550px) {
+  #endless-badge.shown { letter-spacing: .4px; font-size: 9px; }
+  #hud:has(#endless-badge.shown) #boss-hud { top: 72px; width: 34vw; }
+  #hud:has(#endless-badge.shown) #wave-label { letter-spacing: .3px; }
   .routes:not(.summary) { gap: 3px; }
   .routes:not(.summary) i { width: 3px; height: 3px; }
   .routes:not(.summary) i:nth-child(5n + 6) { margin-left: 2px; }

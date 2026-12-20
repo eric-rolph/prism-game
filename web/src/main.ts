@@ -2,10 +2,10 @@
 // ↔ Input (KB/Mouse/Touch/Twin-Stick Gamepad) ↔ Multi-Section Adaptive Music & Harmonic SFX.
 
 import { coreIcon, Mode, MODES, setupDialogs, starfield, syncLobbySettings } from './lobby.js';
-import { createFusions, fusionReward, fusionSummary } from './fusions.js';
+import { createConvergence, createFusions, fusionReward, fusionSummary } from './fusions.js';
 import { ANOMALIES, FAMILIES, describeTreasure, treasureCard, treasureNames, treasureSummary } from './treasures.js';
 import { drawCrossfire } from './crossfire.js';
-import { drawBossChallenge } from './bossChallenge.js';
+import { drawBossChallenge, FINALE_NAMES } from './bossChallenge.js';
 import { RiftOverlay } from './rifts.js';
 import init, { Game } from '../wasm/prism.js';
 import { Flights, SQUAD_STRIDE } from './fleet.js';
@@ -583,7 +583,9 @@ async function main(): Promise<void> {
   const urlParams = new URLSearchParams(window.location.search);
   const urlSeedRaw = urlParams.get('seed');
   const urlSeed = urlSeedRaw && /^\d+$/.test(urlSeedRaw) ? (Number(urlSeedRaw) >>> 0) : null;
-  const autoStart = urlParams.get('autostart') === '1' || urlSeed !== null;
+  const entryPoint = urlParams.get('practice');
+  let practice = entryPoint === 'gauntlet' || entryPoint === 'star-eater';
+  const autoStart = practice || urlParams.get('autostart') === '1' || urlSeed !== null;
 
   const drawStars = starfield();
   const dialog = setupDialogs((panel) => {
@@ -648,13 +650,15 @@ async function main(): Promise<void> {
       selectMode(b.dataset.mode as Mode);
     };
   }
-  selectMode(autoStart && urlParams.get('mode') !== 'rush' ? 'classic' : 'rush');
+  selectMode(practice || (autoStart && urlParams.get('mode') !== 'rush') ? 'classic' : 'rush');
   btnPlay.disabled = false;
   btnPlay.querySelector('span')!.textContent = 'Start run';
 
 
   let currentSeed = urlSeed ?? ((Math.random() * 0xffffffff) >>> 0);
   let last = performance.now();
+  let fpsLast = last;
+  let fpsFrames = 0;
   let game = new Game(viewW, viewH, currentSeed);
   let pendingGhostSync = false;
   ghostNet.setActiveGhostProvider(() => game.active_ghost_id());
@@ -745,10 +749,10 @@ async function main(): Promise<void> {
   let lastTimerStr = '';
   let lastWaveLabel = '';
   let lastBossActive = false;
-  let lastBossKind = -2;
+  let lastBossLabel = '';
   let lastBossPct = -1;
   let lastStreak = -1;
-  let lastEndless = false;
+  let lastBadge = '';
   const lastPipLevels: number[] = new Array(SHARDS.length).fill(-1);
   let lastActiveBits = -1;
   let lastNearBits = -1;
@@ -759,17 +763,19 @@ async function main(): Promise<void> {
   let lastGhostAlertId = -1;
 
   const fusions = createFusions(() => game, SHARDS, () => audio.playUiSelect());
+  const convergence = createConvergence(pair => audio.playConvergence(pair));
   const resetHudCache = (): void => {
     fusions.reset();
+    convergence.reset();
     lastRank = -1; lastKills = -1; lastScore = -1;
     lastXpPct = -1; lastXp = -1; lastXpNeeded = -1;
     lastHp = -1; lastMaxHp = -1; lastHpPct = -1;
     lastDashReady = false; lastDashDistPx = -1; lastTimerStr = ''; lastWaveLabel = '';
-    lastBossActive = false; lastBossKind = -2; lastBossPct = -1;
-    lastStreak = -1; lastEndless = false;
+    lastBossActive = false; lastBossLabel = ''; lastBossPct = -1;
+    lastStreak = -1; lastBadge = '';
     lastPipLevels.fill(-1);
     lastActiveBits = -1; lastNearBits = -1;
-    announcedSynergyBits = 0; announcedEvoBits = 0;
+    announcedSynergyBits = game.active_synergy_bits(); announcedEvoBits = game.active_evolution_bits();
     announcedPerkBits = 0; lastDuelsWon = 0; lastGhostAlertId = -1;
   };
 
@@ -786,10 +792,11 @@ async function main(): Promise<void> {
     playerCallsign = saveCallsign(callsignInputEl.value);
     callsignInputEl.value = playerCallsign;
     currentSeed = seed >>> 0;
-    swarm.reset();
+    swarm.reset(practice);
     game.free();
     game = new Game(viewW, viewH, currentSeed);
     game.set_prism_core(selectedCore);
+    if (practice) game.start_gauntlet_practice(entryPoint === 'star-eater');
     if (mode === 'rush') { game.enable_rush(); rifts.reset(); }
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     hudEl.classList.toggle('rush', game.is_rush());
@@ -800,6 +807,10 @@ async function main(): Promise<void> {
     syncGhostsIntoWasm(game);
     resetWasmViews();
     resetHudCache();
+    if (practice) {
+      announcedPerkBits = game.optical_perk_bits();
+      killsEl.textContent = 'PRACTICE';
+    }
     phoenixUsed = false;
     reward = undefined;
     overlay.clear();
@@ -817,14 +828,15 @@ async function main(): Promise<void> {
     hudEl.classList.remove('hidden');
     aimHudEl.classList.add('shown');
     audio.duck(false);
-    sysBarLeftEl.textContent = MODES[mode].name;
+    sysBarLeftEl.textContent = practice ? 'Practice' : MODES[mode].name;
     const [rule, effect, color] = ANOMALIES[game.anomaly_id()]!;
     anomalyEl.style.setProperty('--rule',color);
     previousRule = game.anomaly_id();
     anomalyEl.title = effect;
     getEl('anomaly-name').textContent = rule;
-    overlay.announce(rule.toUpperCase(), color, effect);
-    last = performance.now();
+    if (!practice) overlay.announce(rule.toUpperCase(), color, effect);
+    fpsFrames = 0;
+    fpsLast = last = performance.now();
   };
 
   // Draw a complete cycle without replacement. Keep the anomaly encoded
@@ -847,6 +859,13 @@ async function main(): Promise<void> {
 
   const returnToLobby = (): void => {
     swarm.reset();
+    if (practice) {
+      practice = false;
+      // A normal launch or a retry from Records must leave practice.
+      const url = new URL(location.href);
+      url.searchParams.delete('practice');
+      history.replaceState(null, '', url);
+    }
     isStarted = isPaused = modalShown = deathShown = false;
     for (const layer of [pauseMenuEl, deathScreenEl, levelupEl]) layer.classList.remove('shown');
     hudEl.classList.add('hidden');
@@ -901,12 +920,12 @@ async function main(): Promise<void> {
 
     pauseBuildEl.innerHTML =
       `<div style="display:flex;justify-content:space-between;color:#eefaff;margin-bottom:10px">` +
-        `<span>${MODES[mode].name} · ${escapeHtml(PRISM_CORES[game.prism_core()]?.name ?? 'PRISM CORE')} · #${game.seed()}</span>` +
+        `<span>${practice ? 'Unranked practice' : MODES[mode].name} · ${escapeHtml(PRISM_CORES[game.prism_core()]?.name ?? 'PRISM CORE')} · #${game.seed()}</span>` +
         `<span>${formatCompact(dps)} DPS · PEAK ×${game.peak_kill_streak()}</span>` +
       `</div>` +
       `<div style="color:#ffaf9b;margin-bottom:8px">Pressure ${Math.floor(game.pressure()*100)}% · Move out of the red lanes or dash when the dotted lines meet.</div>` +
       (swarm.active ? `<div style="color:#ffc399;margin-bottom:8px">Swarm · ${swarm.active.toLocaleString()} active · ${game.swarm_kills().toLocaleString()} destroyed</div>` : '') +
-      treasureSummary(game, true) + fusionSummary(game) + shardBars + synLine + evoLine + aimLine +
+      treasureSummary(game, true) + fusionSummary(game, true) + shardBars + synLine + evoLine + aimLine +
       `<div class="pause-perks">${OPTICAL_PERKS.map((perk, i) =>
         `<span style="color:${game.optical_stacks() >= [3, 7, 12, 20][i]! ? perk.color : '#8396b8'}">${[3, 7, 12, 20][i]} · ${escapeHtml(perk.name)}</span>`,
       ).join('')}</div>`;
@@ -1247,7 +1266,7 @@ async function main(): Promise<void> {
       deathTitleEl.classList.remove('victory-title');
       btnContinueEndless.classList.remove('shown');
     }
-    deathScoreEl.textContent = `${game.score()} PTS`;
+    deathScoreEl.textContent = practice ? 'UNRANKED PRACTICE' : `${game.score()} PTS`;
 
     const t = game.timer();
     const timeStr = formatTime(t);
@@ -1306,7 +1325,8 @@ async function main(): Promise<void> {
       loadout: treasureNames(game),
       topShards: ownedShards.slice(0, 5).map(({ name, level }) => ({ name, level })),
     };
-    const { runs, isNewBest, storageOk } = saveRunSummary(summary);
+    const { runs, isNewBest, storageOk } = practice
+      ? { runs: [], isNewBest: false, storageOk: true } : saveRunSummary(summary);
     updateTitleBestBadge();
 
     const spectrumBarsHtml = ownedShards.length > 0
@@ -1362,7 +1382,7 @@ async function main(): Promise<void> {
         `<div class="dossier-row"><span class="dossier-label">PEAK LOAD</span><span class="dossier-val">${game.max_enemies_observed().toLocaleString()} FOES · ${renderer.peakSprites.toLocaleString()} SPRITES</span></div>` +
       (swarm.peak ? `<div class="dossier-row"><span class="dossier-label">SWARM</span><span class="dossier-val">${swarm.peak.toLocaleString()} PEAK · ${game.swarm_kills().toLocaleString()} DESTROYED</span></div>` : '') +
         (deathCause ? `<div class="dossier-row"><span class="dossier-label">FINAL BLOW</span><span class="dossier-val" style="color:#ff6b8b">${escapeHtml(deathCause)}</span></div>` : '') +
-        `<div class="best-run-panel"><div class="recap-section-title" style="margin-bottom:4px">${!storageOk ? 'SCORE NOT SAVED' : isNewBest ? '★ NEW PERSONAL BEST' : rush ? 'RIFT RUSH RECORDS' : '15 MIN RECORDS'}</div>${lbHtml}</div>` +
+        (practice ? '' : `<div class="best-run-panel"><div class="recap-section-title" style="margin-bottom:4px">${!storageOk ? 'SCORE NOT SAVED' : isNewBest ? '★ NEW PERSONAL BEST' : rush ? 'RIFT RUSH RECORDS' : '15 MIN RECORDS'}</div>${lbHtml}</div>`) +
       `</div>`;
 
     deathStatsEl.innerHTML = leftCol + rightCol;
@@ -1375,7 +1395,7 @@ async function main(): Promise<void> {
     else audio.playDeath();
 
     // Publish this run's Ghost Sniper profile to the live Cloudflare Ghost Roster!
-    if (!rush && (game.rank() >= 2 || game.score() >= 150)) {
+    if (!practice && !rush && (game.rank() >= 2 || game.score() >= 150)) {
       const topShardStr = ownedShards[0] ? `${ownedShards[0].name} ${ownedShards[0].level}` : coreName;
       const inferredStyle = game.aim_drills_completed() >= 3 ? 2 : game.aim_tier() >= 3 ? 1 : 0;
       void ghostNet.submitRunGhost({
@@ -1403,7 +1423,7 @@ async function main(): Promise<void> {
 
     const shardText = ownedShards.map((s) => `${s.name} L${s.level}`).join(', ');
     lastRunTelemetryText =
-      `PRISM ${MODES[mode].name} ${victory ? 'VICTORY' : 'RUN'} | ${playerCallsign} (${coreName}) | Seed #${game.seed()}${mode === 'daily' ? ` (Daily ${daily.dateLabel})` : ''}\n` +
+      `PRISM ${practice ? 'UNRANKED PRACTICE' : MODES[mode].name} ${victory ? 'VICTORY' : 'RUN'} | ${playerCallsign} (${coreName}) | Seed #${game.seed()}${mode === 'daily' ? ` (Daily ${daily.dateLabel})` : ''}\n` +
       `Score: ${game.score()} | Time: ${timeStr} | Rank: ${game.rank()} | Kills: ${game.kills_total()} (Peak ×${peakStreak})\n` +
       `Build · ${[summary.loadout!.rule,...summary.loadout!.branches,...summary.loadout!.artifacts].join(' / ')}\n` +
       `Peak foes: ${game.max_enemies_observed()} | Peak sprites: ${renderer.peakSprites}\n` +
@@ -1508,8 +1528,6 @@ async function main(): Promise<void> {
 
   // --- Main RAF Loop -----------------------------------------------------
 
-  let fpsLast = last;
-  let fpsFrames = 0;
   let lastGamepadShown = false;
   const titleKeys = getEl('title-keys');
   const keyboardHints = titleKeys.innerHTML;
@@ -1518,6 +1536,10 @@ async function main(): Promise<void> {
     const wall = Math.max(0, (now - last) / 1000);
     const rawDt = Math.min(wall, 1 / 30);
     last = now;
+    if (isPaused || modalShown || deathShown) {
+      fpsLast = now;
+      fpsFrames = 0;
+    }
 
     input.setPlaying(isStarted && !isPaused && !modalShown && !deathShown);
     input.pollGamepad(modalShown || !isStarted || deathShown, rawDt);
@@ -1764,7 +1786,12 @@ async function main(): Promise<void> {
       overlay.announce('RELIC CHEST', '#ffe875', `+${game.shard_gain()} SHARD LEVELS · FULL HEAL`);
     }
     if (eventBits & AUDIO_BOSS_SPAWN) {
-      overlay.announce(`WARNING · ${BOSS_NAMES[game.boss_kind_index()] ?? 'ANCIENT PRISM'}`, '#ffad5c', 'ENTER A MINT RING OR DASH AT IMPACT');
+      const slot = game.finale_boss();
+      if (slot) {
+        overlay.announce(FINALE_NAMES[slot]!, '#ffb469', `GAUNTLET ${slot}/5 · DASH AT IMPACT TO REFLECT RED LANES`);
+      } else {
+        overlay.announce(`WARNING · ${BOSS_NAMES[game.boss_kind_index()] ?? 'ANCIENT PRISM'}`, '#ffad5c', 'ENTER A MINT RING OR DASH AT IMPACT');
+      }
     }
     anomalyFill.style.transform = `scaleX(${game.anomaly_charge()})`;
     if (!phoenixUsed && game.phoenix_spent()) {
@@ -1775,7 +1802,7 @@ async function main(): Promise<void> {
     if (eventBits & AUDIO_SHIELD_BREAK) overlay.announce('SHIELD SHATTERED', '#ffe26a', 'BOSS CORE EXPOSED');
 
     if (duelsWon > lastDuelsWon) {
-      if (!game.is_rush()) ghostNet.reportDuelWins(duelsWon - lastDuelsWon);
+      if (!practice && !game.is_rush()) ghostNet.reportDuelWins(duelsWon - lastDuelsWon);
       lastDuelsWon = duelsWon;
     }
 
@@ -1866,7 +1893,7 @@ async function main(): Promise<void> {
     const kills = game.kills_total();
     const score = game.score();
     if (kills !== lastKills || score !== lastScore) {
-      killsEl.textContent = viewW < 560 ? `${score} PTS` : `${kills} KILLS · ${score} PTS`;
+      if (!practice) killsEl.textContent = viewW < 560 ? `${score} PTS` : `${kills} KILLS · ${score} PTS`;
       lastKills = kills; lastScore = score;
     }
     if (streak !== lastStreak) {
@@ -1921,25 +1948,32 @@ async function main(): Promise<void> {
     const wave = game.wave();
     const warning = game.salvo_count() > 0;
     const finalWave = !game.is_endless() && game.pressure() >= .93333;
-    const label = warning ? 'DODGE RED' : finalWave ? 'FINAL STAND' :
+    const slot = game.finale_boss();
+    const label = warning ? (slot ? 'DASH TO PARRY' : 'DODGE RED') : finalWave ? 'FINAL STAND' :
       game.is_rush() ? 'RIFT RUSH' : `WAVE ${wave + 1}`;
     if (label !== lastWaveLabel) {
       waveLabelEl.textContent = label;
       waveLabelEl.classList.toggle('danger', warning || finalWave);
       lastWaveLabel = label;
     }
-    const endlessNow = game.is_endless();
-    if (endlessNow !== lastEndless) { endlessBadgeEl.classList.toggle('shown', endlessNow); lastEndless = endlessNow; }
+    const t = game.timer();
+    const badge = !game.is_endless() ? '' : t < 1500 ? '∞ ENDLESS OVERDRIVE' :
+      slot ? `GAUNTLET · ${slot}/5` : t < 1740 ? `NEXT DUEL · ${Math.ceil(60 - t % 60)}s` :
+      `GAUNTLET · ${game.finale_kills()}/5 SLAIN`;
+    if (badge !== lastBadge) {
+      endlessBadgeEl.classList.toggle('shown', !!badge);
+      endlessBadgeEl.textContent = lastBadge = badge;
+    }
+    if (t >= 1500) convergence.update(game);
 
     if (bossActive !== lastBossActive) {
       bossHudEl.classList.toggle('shown', bossActive);
-      lastBossActive = bossActive; lastBossPct = -1; lastBossKind = -2;
+      lastBossActive = bossActive; lastBossPct = -1; lastBossLabel = '';
     }
     let bossLabel = 'PRISM BOSS';
     if (bossActive) {
-      const bossKind = game.boss_kind_index();
-      bossLabel = BOSS_NAMES[bossKind] ?? 'UNKNOWN PRISM';
-      if (bossKind !== lastBossKind) { bossNameEl.textContent = bossLabel; lastBossKind = bossKind; }
+      bossLabel = FINALE_NAMES[slot] || BOSS_NAMES[game.boss_kind_index()] || 'UNKNOWN PRISM';
+      if (bossLabel !== lastBossLabel) { bossNameEl.textContent = lastBossLabel = bossLabel; }
       const bossPct = Math.max(0, Math.min(100, Math.round(game.boss_hp_pct() * 100)));
       if (bossPct !== lastBossPct) { bossFillEl.style.width = bossPct + '%'; lastBossPct = bossPct; }
     }
@@ -2050,6 +2084,7 @@ async function main(): Promise<void> {
     fpsFrames++;
     if (now - fpsLast > 500) {
       const fps = (fpsFrames * 1000) / (now - fpsLast);
+      if (practice) killsEl.textContent = `PRACTICE · ${fps.toFixed(0)} FPS`;
       statusEl.textContent = `${fps.toFixed(0)} fps · ${game.enemy_count()} foes · ${renderer.spriteCount.toLocaleString()} sprites`;
       if (audio.isInitialized() && !audio.isMusicMuted()) {
         sysBarLeftEl.textContent = `♪ ${audio.getNowPlaying()}`;

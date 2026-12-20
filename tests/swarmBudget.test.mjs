@@ -1,16 +1,51 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_SWARM, SwarmBudget } from '../web/src/swarmBudget.ts';
+import { MAX_SWARM, SwarmBudget, poolSize } from '../web/src/swarmBudget.ts';
 
 function hold(budget, seconds, fps, backlog = 0, quality = 'high') {
   let current;
   for (let i = 0; i < seconds * fps; i++) {
-    current = budget.sample(1 / fps, 1500, false, quality, backlog);
+    current = budget.sample(1 / fps, 1800, false, quality, backlog);
   }
   return current;
 }
 
 describe('Independent swarm pressure', () => {
+  it('recognizes display jitter at low density without masking real congestion', () => {
+    const budget = new SwarmBudget();
+    let count = 0;
+    for (let i = 0; i < 3600; i++) {
+      count = budget.sample(i % 5 ? 1 / 144 : 1 / 40, 1800, false, 'high', 1);
+    }
+    assert.ok(count >= 1_000_000);
+    assert.ok(hold(budget, 2, 48, 6) < count / 2);
+  });
+
+  it('grows in bounded increments and can release the high-water allocation', () => {
+    assert.equal(poolSize(512), 8192);
+    assert.equal(poolSize(2_097_153), 2_500_000);
+    assert.equal(poolSize(4_000_001), 4_500_000);
+    assert.equal(poolSize(MAX_SWARM), MAX_SWARM);
+    assert.ok(poolSize(2 * 100_000) < 500_000);
+  });
+
+  it('starts practice with a crowd, honors quality, and resets normal runs', () => {
+    const budget = new SwarmBudget();
+    budget.reset(true);
+    assert.ok(budget.sample(.016, 1740, false, 'high', 0) >= 100_000);
+    assert.equal(budget.sample(.016, 1740, false, 'reduced', 0), 25_000);
+    budget.reset();
+    assert.equal(budget.sample(.016, 0, false, 'high', 0), 2_000);
+  });
+  it('cuts a stalled five-million dispatch quickly but tolerates an isolated stall', () => {
+    const budget = new SwarmBudget();
+    const peak = hold(budget, 12, 120);
+    assert.equal(peak, MAX_SWARM);
+    assert.equal(hold(budget, .125, 8), peak);
+    assert.equal(hold(budget, 1, 120), peak);
+    assert.ok(hold(budget, 1, 8) < 1_000_000);
+  });
+
   it('backs off within half a second at extreme density and restores load in steps', () => {
     const budget = new SwarmBudget();
     hold(budget, 11, 120);
@@ -32,7 +67,7 @@ describe('Independent swarm pressure', () => {
   it('reaches the Classic and Endless milestones on a 60 Hz display', () => {
     const budget = new SwarmBudget();
     let previous = 0;
-    for (let i = 0; i <= 1600 * 60; i++) {
+    for (let i = 0; i <= 1900 * 60; i++) {
       const time = i / 60;
       const current = budget.sample(1 / 60, time, false, 'high', 1);
       assert.ok(Number.isInteger(current) && current >= previous && current <= MAX_SWARM);
@@ -41,7 +76,9 @@ describe('Independent swarm pressure', () => {
       if (time === 780 || time === 900) assert.equal(current, 400_000);
       if (time === 1050) assert.equal(current, 1_200_000);
       if (time === 1200) assert.equal(current, 2_000_000);
-      if (time >= 1500) assert.equal(current, 3_000_000);
+      if (time === 1500) assert.equal(current, 3_000_000);
+      if (time === 1635) assert.equal(current, 4_000_000);
+      if (time >= 1770) assert.equal(current, 5_000_000);
       previous = current;
     }
   });
@@ -62,7 +99,7 @@ describe('Independent swarm pressure', () => {
     const peak = hold(budget, 10, 60);
     assert.equal(peak, MAX_SWARM);
     for (const dt of [0, -1, 3, .11, ...Array(150).fill([.016, .0174]).flat()]) {
-      assert.equal(budget.sample(dt, 1500, false, 'high', 1), peak);
+      assert.equal(budget.sample(dt, 1800, false, 'high', 1), peak);
     }
   });
 
@@ -71,7 +108,7 @@ describe('Independent swarm pressure', () => {
     const peak = hold(budget, 10, 120);
     let previous = peak;
     for (let i = 0; i < 240; i++) {
-      const next = budget.sample(i % 5 ? 1 / 120 : 1 / 40, 1500, false, 'high', 1);
+      const next = budget.sample(i % 5 ? 1 / 120 : 1 / 40, 1800, false, 'high', 1);
       assert.ok(next >= previous * .97);
       previous = next;
     }

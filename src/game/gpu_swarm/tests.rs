@@ -46,7 +46,7 @@ fn concentrated_fans_keep_ordinary_runs_intact_and_reserve_room_for_fusions() {
     assert_eq!(late.swarm_attacks().len(), LATE_RAY_LIMIT);
     late.gpu_swarm.well(Vec2::ZERO, 240.0);
     assert_eq!(late.swarm_attacks().last().unwrap()[7], 3.0);
-    for _ in 0..100 {
+    for _ in 0..LATE_ATTACK_LIMIT {
         late.gpu_swarm.blast(Vec2::ZERO, 200.0, 20.0);
     }
     assert_eq!(late.swarm_attacks().len(), LATE_ATTACK_LIMIT);

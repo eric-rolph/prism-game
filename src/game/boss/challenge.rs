@@ -16,6 +16,7 @@ enum Phase {
 }
 
 pub(crate) struct Trial {
+    finale: u8,
     phase: Phase,
     round: u8,
     rounds: u8,
@@ -49,9 +50,12 @@ impl Trial {
         self.angle = self.rng.angle();
         self.turn = self.rng.range(-1.0, 1.0);
         let compact = viewport.min_element() < 500.0;
-        self.duration = 2.35 - (self.rounds - 1) as f32 * 0.35
-            + if compact { 0.28 } else { 0.0 }
-            + if retry { 0.42 } else { 0.0 };
+        let base = if self.finale > 0 {
+            1.90 - self.finale as f32 * 0.10
+        } else {
+            2.35 - (self.rounds - 1) as f32 * 0.35
+        };
+        self.duration = base + if compact { 0.28 } else { 0.0 } + if retry { 0.42 } else { 0.0 };
         self.left = self.duration;
     }
 
@@ -88,7 +92,10 @@ impl Game {
         let Some(boss) = &self.boss else { return };
         let tiers = (0..4).map(|id| self.fusion_tier(id)).sum::<u8>();
         let power = self.global_damage_mult();
-        let rounds = if tiers >= 8 || power >= 4.0 {
+        let finale = self.finale_boss();
+        let rounds = if finale > 0 {
+            [5, 6, 7, 8, 10][(finale - 1) as usize]
+        } else if tiers >= 8 || power >= 4.0 {
             3
         } else if tiers >= 4 || power >= 2.0 {
             2
@@ -100,6 +107,7 @@ impl Game {
             ^ (self.boss_kind_index() as u32 + 1).wrapping_mul(0x9e37_79b9)
             ^ self.endless_boss_cycle.wrapping_mul(0x85eb_ca6b);
         let mut trial = Trial {
+            finale,
             phase: Phase::Charging,
             round: 1,
             rounds,
@@ -152,7 +160,7 @@ impl Game {
             && (trial.hp - boss.hp >= boss.max_hp * 0.48
                 || (trial.phase == Phase::Broken && boss.hp <= boss.max_hp * 0.5))
         {
-            trial.rounds = 3;
+            trial.rounds = trial.rounds.max(3);
         }
         if trial.round < trial.rounds {
             let floor = boss.max_hp * (1.0 - trial.round as f32 / trial.rounds as f32);
@@ -167,6 +175,9 @@ impl Game {
                 if trial.phase == Phase::Open {
                     trial.round += 1;
                     trial.charge(self.player.pos, self.screen_size);
+                    if trial.finale > 0 {
+                        self.player.dash_cooldown = 0.0;
+                    }
                     self.audio_event_bits |= AUDIO_BOSS_PHASE;
                 } else {
                     // Let the shatter finish without letting subsequent hits
@@ -218,16 +229,39 @@ impl Game {
         // The final 0.55s are always static for tap movement and touch.
         let travel = ((trial.left - 0.55) / (trial.duration - 0.55)).clamp(0.0, 1.0);
         let turn = trial.turn * (1.0 - travel * travel);
-        let (count, reach, radius, spin, inner) = match boss.kind {
-            BossKind::Sentinel => (2, 1.0, 0.53, 0.0, 0.0),
-            BossKind::Hydra => (3, 1.0, 0.45, 1.20, 0.0),
-            BossKind::PrismLattice => (4, 0.97, 0.42, 0.0, 0.0),
-            BossKind::MirrorSovereign => {
-                let offset = if index == 0 { 0.85 } else { 1.22 };
-                (2, offset, 0.47, 1.75, 0.0)
+        let (count, reach, radius, spin, inner) = match finale::form(trial.finale, trial.round) {
+            // A turning crown folds into its four corners.
+            1 => (4, 0.85 + 0.35 * travel, 0.39, 1.45, 0.0),
+            // One reflection swings in while the opposite swings out.
+            2 => {
+                let side = if index == 0 { 1.0 } else { -1.0 };
+                (2, 1.0 + side * 0.55 * (travel - 0.5), 0.42, -2.1, 0.0)
             }
-            BossKind::ChronoEclipse => (1, 0.96, 0.56, 2.05, 0.0),
-            BossKind::VoidPrism => (1, 0.30, 1.28, 2.3, 0.65),
+            // The three heads chase in alternating directions.
+            3 => (
+                3,
+                1.05,
+                0.40,
+                if trial.round % 2 == 0 { 2.6 } else { -2.6 },
+                0.0,
+            ),
+            // The moon falls towards the player then locks into orbit.
+            4 => (1, 0.81 + travel * 0.55, 0.46, 2.5, 0.0),
+            // A contracting annulus alternates with twin stars. Standing
+            // still at the cast origin is unsafe even inside the cutout.
+            5 if trial.round % 2 == 1 => (1, 0.32, 1.14 + 0.35 * travel, 2.4, 0.65 + 0.35 * travel),
+            5 => (2, 1.0 - 0.45 * travel, 0.38, -2.8, 0.0),
+            _ => match boss.kind {
+                BossKind::Sentinel => (2, 1.0, 0.53, 0.0, 0.0),
+                BossKind::Hydra => (3, 1.0, 0.45, 1.20, 0.0),
+                BossKind::PrismLattice => (4, 0.97, 0.42, 0.0, 0.0),
+                BossKind::MirrorSovereign => {
+                    let offset = if index == 0 { 0.85 } else { 1.22 };
+                    (2, offset, 0.47, 1.75, 0.0)
+                }
+                BossKind::ChronoEclipse => (1, 0.96, 0.56, 2.05, 0.0),
+                BossKind::VoidPrism => (1, 0.30, 1.28, 2.3, 0.65),
+            },
         };
         if index >= count {
             return Sanctuary::default();
@@ -293,7 +327,14 @@ impl Game {
         };
         if safe {
             trial.phase = Phase::Broken;
-            trial.left = 0.72;
+            // Each broken segment releases a counter-barrage. An overkill
+            // build reaches the next floor fast, but still has to dodge it.
+            if trial.finale > 0 {
+                trial.left = 4.60;
+                trial.duration = trial.left;
+            } else {
+                trial.left = 0.72;
+            }
             // Break a chunk of the current segment and open a 1.75x damage
             // window via the boss's ordinary stun multiplier.
             let before = boss.hp;
@@ -322,8 +363,8 @@ impl Game {
             // and ordinary contact i-frames. Only a real dash avoids it.
             // Above 250 hull, investing in extra hearts still buys the
             // player additional attempts even against piercing damage.
-            let loss =
-                self.player.max_hp.min(2.5 * PLAYER_MAX_HP) * (0.16 + 0.05 * trial.rounds as f32);
+            let loss = self.player.max_hp.min(2.5 * PLAYER_MAX_HP)
+                * (0.16 + 0.05 * trial.rounds.min(3) as f32);
             self.player.hp -= loss;
             self.damage_taken += loss;
             self.damage_by_source[DamageSource::BossContact.as_index()] += loss;

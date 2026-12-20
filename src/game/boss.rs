@@ -117,20 +117,27 @@ impl Game {
     }
 
     pub(super) fn maybe_spawn_endless_boss(&mut self) {
-        if !self.endless_mode || self.boss.is_some() || self.time < self.next_endless_boss_time {
+        if !self.endless_mode {
             return;
         }
-        let cycle = self.endless_boss_cycle;
-        self.endless_boss_cycle += 1;
-        self.next_endless_boss_time = self.time + 150.0;
-        let hp_scale = 1.35_f32.powi((cycle + 1) as i32);
-
+        let (kind, hp_scale, distance) = if self.in_finale_window() {
+            let Some(encounter) = self.next_finale_encounter() else { return };
+            encounter
+        } else {
+            if self.boss.is_some() || self.time < self.next_endless_boss_time {
+                return;
+            }
+            let cycle = self.endless_boss_cycle;
+            self.endless_boss_cycle += 1;
+            self.next_endless_boss_time = self.time + 150.0;
+            (cycle % 6, 1.35_f32.powi((cycle + 1) as i32), self.screen_size.length() * 0.48)
+        };
         let angle = self.rng.angle();
         let dir = Vec2::new(angle.cos(), angle.sin());
         let mut pos = self.player.pos;
-        move_on_globe(&mut pos, dir * self.screen_size.length() * 0.48);
+        move_on_globe(&mut pos, dir * distance);
 
-        match cycle % 6 {
+        match kind {
             0 => {
                 let hp = LATTICE_HP * 10.0 * hp_scale;
                 let mut b = make_boss_shell(BossKind::PrismLattice, pos, LATTICE_RADIUS, hp, 0.0, 0.0);
@@ -384,6 +391,7 @@ impl Game {
     }
 
     pub(super) fn update_boss(&mut self, dt: f32) {
+        let finale = self.finale_boss() > 0;
         let mut activated = false;
         let mut phase_changed = false;
         let mut add_spawn: Option<(Vec2, EnemyKind, u32)> = None;
@@ -462,10 +470,15 @@ impl Game {
                     let weapon_scale =
                         rank_weapon_scale + escalation as f32 * BOSS_WEAPON_DAMAGE_ESCALATION_MULT;
                     let stunned = boss.stun_timer > 0.0;
-                    let dir = nearest_globe_delta(boss.pos, player_pos_snap).normalize_or_zero();
+                    let delta = nearest_globe_delta(boss.pos, player_pos_snap);
+                    let dir = delta.normalize_or_zero();
                     if !stunned {
                         let old_bpos = boss.pos;
-                        move_on_globe(&mut boss.pos, dir * boss.speed * dt);
+                        // Close the gap against fast builds without accelerating into contact.
+                        let pursuit = if finale {
+                            ((delta.length() - 225.0) * 2.4).clamp(0.0, PLAYER_SPEED * 1.75)
+                        } else { 0.0 };
+                        move_on_globe(&mut boss.pos, dir * (boss.speed + pursuit) * dt);
                         if boss.kind == BossKind::MirrorSovereign && boss.aim_charge > 0.0 {
                             boss.aim_dir =
                                 parallel_transport_2d(old_bpos, boss.pos, boss.aim_dir)
@@ -916,6 +929,7 @@ impl Game {
         };
         self.boss_trial = None;
 
+        self.record_finale_kill();
         self.boss_kills += 1;
         self.boss_breather_timer = BOSS_POST_BREATHER;
         self.shake_amount += 18.0;
