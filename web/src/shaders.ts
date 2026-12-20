@@ -1,9 +1,9 @@
-// GLSL 300 ES shaders for Prism's SOTA optical WebGL2 pipeline:
-//   1. Deep-space starfield + Fresnel sapphire crystal globe + fine anti-aliased grid + caustics
+// GLSL 300 ES shaders for Prism's optical WebGL2 pipeline:
+//   1. Cached nebula noise + parallax starfield + anti-aliased spherical grid
 //   2. Instanced faceted geometric SDF shapes (orbs, diamonds, crystal hexes, chevrons, hollow wave rings, spinning prism, stars)
-//   3. Instanced optical plasma beams with spectral fringe, photon ripple, and emitter/impact flares
+//   3. Instanced optical plasma beams with spectral fringe, traveling pulses, and impact flares
 //   4. 4-level Dual Kawase HDR bloom pyramid (soft-knee prefilter + 5-tap down + 8-tap tent up)
-//   5. ACES Filmic tone mapping + temporal persistence + dynamic combat flashes & low-HP vignette
+//   5. Optical tone mapping + temporal persistence + dynamic combat flashes & low-HP vignette
 
 // ─── 1. SDF Faceted Geometry (Circles, Crystals, Rings, Prisms, Stars) ───
 
@@ -26,7 +26,7 @@ out vec2  v_uv;
 out vec4  v_color;
 out float v_glow;
 out float v_shape;
-out float v_seed;
+out vec2  v_forward;
 out float v_radius;
 
 vec2 projectGlobe(vec2 rel) {
@@ -50,7 +50,7 @@ void main() {
   float foreshorten = max(cos(theta), 0.14);
 
   // Rings need minimal extra padding; soft/glowing shapes get wider halo headroom.
-  float pad = (a_shape > 3.5 && a_shape < 4.5) ? 1.35 : 2.35;
+  float pad = (a_shape > 3.5 && a_shape < 4.5) ? 1.35 : 2.0;
   float scaledR = a_radius * pad * sqrt(foreshorten);
 
   vec2 world = proj + a_quad * scaledR;
@@ -62,7 +62,7 @@ void main() {
   v_color  = a_color;
   v_glow   = a_glow;
   v_shape  = a_shape;
-  v_seed   = fract(sin(dot(a_center * 0.013, vec2(12.9898, 78.233))) * 43758.5453);
+  v_forward = dist > 0.0001 ? -rel / dist : vec2(0.0, -1.0);
   v_radius = a_radius;
 }
 `;
@@ -74,10 +74,11 @@ in vec2  v_uv;
 in vec4  v_color;
 in float v_glow;
 in float v_shape;
-in float v_seed;
+in vec2  v_forward;
 in float v_radius;
 
 uniform float u_time;
+uniform int u_core;
 
 out vec4 fragColor;
 
@@ -109,136 +110,176 @@ float sdTriangle(vec2 p, float r) {
   return -length(p) * sign(p.y);
 }
 
-float sdStar8(vec2 p, float r) {
-  float d1 = sdDiamond(p, r);
-  float d2 = sdDiamond(rot2(0.78539816) * p, r);
-  return min(d1, d2);
-}
-
 vec3 spectrum(float t) {
   return 0.52 + 0.48 * cos(6.2831853 * (t + vec3(0.0, 0.33, 0.67)));
 }
 
+// Small, stationary cuts in the player lens echo the loadout selector.
+// Core indices follow PrismCore in src/entities.rs.
+float coreCut(vec2 p) {
+  vec2 q = abs(p);
+  if (u_core == 0) {
+    float scope = abs(length(p) - 0.49) - 0.044;
+    float axis = min(q.x, q.y);
+    float tick = max(axis - 0.041, abs(max(q.x, q.y) - 0.53) - 0.144);
+    return min(sdDiamond(p, 0.30), min(tick, max(scope, 0.108 - axis)));
+  }
+  if (u_core == 1) {
+    vec2 blade = rot2(-0.785398) * p;
+    float point = abs(blade.x + 0.21) * 0.25 + abs(blade.y) - 0.22;
+    float shard = abs(blade.x + 0.22) * 0.26 + abs(abs(blade.y) - 0.40) - 0.072;
+    return min(max(point, -0.39 - blade.x), min(shard, sdDiamond(blade + vec2(0.57, 0.0), 0.13)));
+  }
+  if (u_core == 2) {
+    float star = (max(q.x, q.y) + 2.40 * min(q.x, q.y) - 0.64) * 0.4;
+    return min(star, sdDiamond(q - 0.35, 0.084));
+  }
+  vec2 node = vec2(q.x, p.y);
+  float relay = min(length(p + vec2(0.0, 0.61)), length(node - vec2(0.53, 0.31))) - 0.14;
+  float links = abs(sdTriangle(vec2(p.x, -p.y), 0.53)) - 0.042;
+  return min(relay, min(links, sdDiamond(p, 0.165)));
+}
+
+vec3 coreColor() {
+  if (u_core == 0) return vec3(0.19, 0.86, 1.0);
+  if (u_core == 1) return vec3(0.55, 0.31, 1.0);
+  if (u_core == 2) return vec3(1.0, 0.48, 0.11);
+  return vec3(1.0, 0.19, 0.45);
+}
+
+// Velocity-independent orientation comes from the camera-relative bearing.
+// Hashed world coordinates would jitter every frame as enemies move.
 void main() {
   int shape = int(v_shape + 0.5);
   float d = length(v_uv);
-  float aa = max(fwidth(d), 0.035);
-
-  vec3 col = v_color.rgb;
-  float alpha = 0.0;
-  float glowBoost = 1.0 + v_glow * 0.65;
+  float aa = max(0.012, length(vec2(dFdx(v_uv.x), dFdy(v_uv.y))) * 0.51);
+  vec3 tint = v_color.rgb * v_color.rgb;
+  float glow = min(v_glow, 4.0);
+  float mask = 0.0;
+  vec3 emission = vec3(0.0);
 
   if (shape == 0) {
-    // Pure silky radial glow for ambient auras (zero hard circular disc edge!),
-    // with a crisp hot center only for high-alpha particles.
-    float softAura = exp(-d * d * 2.65);
-    float crispDot = (1.0 - smoothstep(0.65 - aa, 0.72 + aa, d)) * smoothstep(0.45, 0.85, v_color.a);
-    float halo = softAura * (0.55 + v_glow * 0.26);
-    alpha = (crispDot + halo) * v_color.a;
-    col = mix(v_color.rgb, v_color.rgb * 1.25 + vec3(0.18), crispDot * 0.5);
-  } else if (shape == 1) {
-    // Rotating faceted crystal diamond (XP radiance gems, halos, shard nodes).
-    float spin = u_time * 1.85 + v_seed * 6.2831;
-    vec2 p = rot2(spin) * v_uv;
-    float sd = sdDiamond(p, 0.88);
-    float fill = 1.0 - smoothstep(-aa, aa, sd);
-    float rim  = exp(-abs(sd) * 14.0);
-    float halo = exp(-max(sd, 0.0) * 3.8) * v_glow * 0.34;
-    // Internal specular crystal facets across quadrants.
-    float facet = 0.72 + 0.28 * sign(p.x * p.y) * 0.5 + 0.35 * exp(-abs(p.x) * 8.0) + 0.25 * exp(-abs(p.y) * 8.0);
-    vec3 prismRim = mix(v_color.rgb, vec3(1.0), 0.55) + spectrum(v_seed + u_time * 0.35) * 0.18;
-    vec3 bodyCol = v_color.rgb * facet * (1.1 + v_glow * 0.38) + prismRim * rim * 0.95;
-    col = bodyCol * fill + v_color.rgb * halo * 1.35;
-    alpha = clamp(fill + rim * 0.45 + halo, 0.0, 1.5) * v_color.a;
-  } else if (shape == 2) {
-    // Beveled crystalline hexagon (crystal obstacles, shields, mines, brutes).
-    float spin = u_time * 0.45 + v_seed * 6.2831;
-    vec2 p = rot2(spin) * v_uv;
-    float sd = sdHexagon(p, 0.78);
-    float fill = 1.0 - smoothstep(-aa, aa, sd);
-    float rim  = exp(-abs(sd) * 15.0);
-    float innerBevel = exp(-abs(sd + 0.22) * 18.0) * fill;
-    float halo = exp(-max(sd, 0.0) * 3.6) * v_glow * 0.32;
-    float facetShade = 0.78 + 0.22 * cos(atan(p.y, p.x) * 3.0 + spin);
-    vec3 rimCol = mix(v_color.rgb, vec3(0.85, 0.97, 1.0), 0.55);
-    col = (v_color.rgb * facetShade * (0.95 + v_glow * 0.30) + rimCol * (rim * 1.15 + innerBevel * 0.45)) * fill
-        + rimCol * rim * 0.55
-        + v_color.rgb * halo * 1.25;
-    alpha = clamp(fill + rim * 0.55 + halo, 0.0, 1.5) * v_color.a;
-  } else if (shape == 3) {
-    // Razor geometric chevron / triangle shard (drones, dashers, umbra).
-    float spin = u_time * 1.45 + v_seed * 6.2831;
-    vec2 p = rot2(spin) * v_uv;
-    float sd = sdTriangle(p, 0.78);
-    float fill = 1.0 - smoothstep(-aa, aa, sd);
-    float rim  = exp(-abs(sd) * 16.0);
-    float halo = exp(-max(sd, 0.0) * 4.2) * v_glow * 0.30;
-    float spine = exp(-abs(p.x) * 10.0) * fill * 0.38;
-    vec3 hot = mix(v_color.rgb, vec3(1.0, 0.96, 0.92), 0.55);
-    col = (v_color.rgb * (1.0 + v_glow * 0.32) + hot * (rim * 0.95 + spine)) * fill
-        + hot * rim * 0.40
-        + v_color.rgb * halo;
-    alpha = clamp(fill + rim * 0.40 + halo, 0.0, 1.4) * v_color.a;
+    // Particles and soft ambient light don't occlude the playfield.
+    float dotMask = (1.0 - smoothstep(0.42 - aa, 0.56 + aa, d)) * smoothstep(0.42, 0.8, v_color.a);
+    float aura = exp(-d * d * 3.6) * (0.38 + glow * 0.25);
+    if (v_glow == 0.0) {
+      // The jump shadow has zero glow, so let it darken the surface.
+      mask = min(1.0, aura + dotMask);
+      emission = tint * mask;
+    } else {
+      emission = tint * (dotMask + aura) + dotMask * 0.24;
+    }
   } else if (shape == 4) {
-    // Hollow optical wave ring with subtle chromatic dispersion (pulses, barrier, shockwaves).
-    float radiusNorm = 0.90;
-    float ringW = clamp(0.055 + 1.8 / max(v_radius, 14.0), 0.035, 0.14);
-    float disp = ringW * 0.42;
-    float rOut = exp(-pow((d - (radiusNorm + disp)) / ringW, 2.0));
-    float gMid = exp(-pow((d - radiusNorm) / ringW, 2.0));
-    float bIn  = exp(-pow((d - (radiusNorm - disp)) / ringW, 2.0));
-    float coreRing = exp(-pow((d - radiusNorm) / (ringW * 0.45), 2.0));
-    float interior = (1.0 - smoothstep(0.0, radiusNorm, d)) * smoothstep(radiusNorm * 0.55, radiusNorm, d) * 0.14;
-    vec3 chroma = vec3(
-      v_color.r * (0.72 * rOut + 0.38 * gMid),
-      v_color.g * gMid,
-      v_color.b * (0.72 * bIn + 0.38 * gMid)
-    );
-    col = chroma * (1.25 + v_glow * 0.55) + vec3(1.0) * coreRing * 0.45 + v_color.rgb * interior;
-    alpha = clamp(max(max(rOut, gMid), bIn) + coreRing * 0.35 + interior, 0.0, 1.4) * v_color.a;
-  } else if (shape == 5) {
-    // Spinning faceted prismatic crystal core (Player Prism & Void Prism).
-    // Preserves crisp crystalline facets & rainbow Fresnel edges instead of clipping to white.
-    float spin = u_time * 0.95;
-    vec2 p = rot2(spin) * v_uv;
-    float sdHex = sdHexagon(p, 0.86);
-    float sdTri = sdTriangle(rot2(-spin * 1.8) * v_uv, 0.56);
-    float fill = 1.0 - smoothstep(-aa, aa, sdHex);
-    float outerRim = exp(-abs(sdHex) * 18.0);
-    float innerPrism = exp(-abs(sdTri) * 20.0) * fill;
-    float halo = exp(-max(sdHex, 0.0) * 3.4) * (0.28 + min(v_glow, 2.2) * 0.14);
-
-    // Spectral rainbow dispersion curving around the prism facets.
-    float ang = atan(p.y, p.x);
-    vec3 rainbow = spectrum(ang / 6.2831853 + u_time * 0.25);
-    float facetShade = 0.55 + 0.45 * cos(ang * 3.0);
-    float facetLines = exp(-abs(sin(ang * 3.0)) * 12.0) * fill * 0.48;
-    float coreStar = exp(-d * d * 18.0);
-
-    vec3 glassInterior = mix(v_color.rgb * 0.34, v_color.rgb * 0.68, facetShade);
-    vec3 body = glassInterior
-              + rainbow * (outerRim * 1.25 + facetLines * 0.95 + innerPrism * 0.90)
-              + vec3(0.95, 1.0, 1.0) * (coreStar * 0.85 + outerRim * 0.45 + innerPrism * 0.35);
-    col = body * fill + mix(v_color.rgb, rainbow, 0.68) * (outerRim * 0.60 + halo);
-    alpha = clamp(fill + outerRim * 0.55 + halo, 0.0, 1.35) * v_color.a;
+    // Measure rings in screen pixels so giant threat waves stay thin and clear.
+    float width = clamp(1.05 + v_radius * 0.006, 1.0, 2.8);
+    float offset = (d - 0.96) / max(aa * 1.38, width / max(v_radius, 1.0));
+    float rim = exp(-offset * offset);
+    float refraction = exp(-abs(offset + 1.45) * 1.65);
+    float halo = exp(-abs(offset) * 0.41) * (1.0 - smoothstep(1.15, 1.34, d));
+    float glint = 0.5 + 0.5 * sin(atan(v_uv.y, v_uv.x + 1e-8) * 3.0 + u_time * 1.65);
+    emission = tint * (rim * (0.78 + 0.37 * glow) + halo * 0.125);
+    emission += vec3(0.18, 0.22, 0.26) * rim * glint;
+    emission += mix(tint, tint.brg, 0.35) * refraction * glint * 0.24;
   } else {
-    // Shape 6: Radiant crystalline 8-point starburst (Sentinel, Orbiters, Pulsars, Mini-Bosses).
-    float spin = u_time * 1.15 + v_seed * 6.2831;
-    vec2 p = rot2(spin) * v_uv;
-    float sd = sdStar8(p, 0.84);
-    float fill = 1.0 - smoothstep(-aa, aa, sd);
-    float rim  = exp(-abs(sd) * 14.0);
-    float halo = exp(-max(sd, 0.0) * 3.2) * v_glow * 0.36;
-    float core = exp(-d * d * 7.5);
-    vec3 rimCol = mix(v_color.rgb, vec3(1.0, 0.96, 0.88), 0.6);
-    col = (v_color.rgb * (1.0 + v_glow * 0.35) + rimCol * (rim * 1.0 + core * 0.75)) * fill
-        + rimCol * rim * 0.45
-        + v_color.rgb * halo * 1.3;
-    alpha = clamp(fill + rim * 0.45 + halo, 0.0, 1.5) * v_color.a;
+    // Premultiplied faceted solids mask the light behind them. A laser passing
+    // behind a drone never erases it, even in a screenful of overlapping beams.
+    float sd;
+    vec3 body;
+    vec3 edge = tint;
+    if (shape == 1) {
+      // Keep emerald pickups almost upright, with four asymmetric cut faces.
+      vec2 p = rot2(0.17 * sin(u_time * 2.5)) * v_uv;
+      sd = sdDiamond(p, 0.99);
+      float shine = 0.5 + 0.5 * sin(u_time * 3.8 + p.y * 3.5);
+      float face = mix(0.09, 0.82, step(0.0, p.x * p.y));
+      body = tint * (face + 0.19 * shine + 0.2 * step(p.x, 0.0));
+      body += vec3(0.33) * step(abs(p.x) + abs(p.y + 0.68), 0.22);
+      edge = mix(tint, vec3(1.0), 0.14 + 0.23 * shine);
+    } else if (shape == 2) {
+      // Hexagonal cut with steep outer bevel and recessed inset.
+      vec2 p = rot2(u_time * 0.47) * v_uv;
+      sd = sdHexagon(p, 0.83);
+      float angle = atan(p.y, p.x + 1e-8);
+      float sector = floor(angle * 0.95493);
+      float facet = 0.5 + 0.5 * cos(sector * 1.0472 + u_time * 0.82);
+      float cut = smoothstep(-0.23 - aa, -0.23 + aa, sd);
+      float seam = exp(-abs(sd + 0.26) * 44.0);
+      float accent = step(0.0, sin(angle * 6.0));
+      body = tint * (mix(0.065 + 0.10 * accent, 0.20 + facet * 0.72, cut) + seam * 0.61);
+      body += vec3(0.17, 0.18, 0.23) * cut * facet * facet * facet;
+      body += mix(tint, vec3(1.0), 0.45) * exp(-d * d * 115.0) * step(3.0, glow);
+      edge = mix(tint, vec3(1.0), 0.07 + 0.49 * facet);
+    } else if (shape == 3) {
+      // The notch and bright nose identify which way each attacker is facing.
+      vec2 p = vec2(dot(v_uv, vec2(-v_forward.y, v_forward.x)), dot(v_uv, v_forward));
+      sd = max(sdTriangle(p, 0.95), -p.y - 0.24 - abs(p.x) * 0.52);
+      float ridge = exp(-abs(p.x) * 22.0);
+      float face = mix(0.21, 0.9, step(0.0, p.x));
+      body = tint * tint * (face + ridge * 0.65) + tint * 0.16;
+      edge = mix(tint, vec3(1.0), 0.05 + smoothstep(0.32, 1.0, p.y) * 0.64);
+    } else if (shape == 7) {
+      // A six-facet rotating iris around a bright core-specific insignia.
+      vec2 p = rot2(u_time * 0.64) * v_uv;
+      sd = sdHexagon(p, 0.98);
+      float angle = atan(p.y, p.x + 1e-8);
+      float sector = floor(angle * 0.95493);
+      float halfFace = step(0.0, sin(angle * 6.0));
+      float shine = 0.5 + 0.5 * cos(u_time * 1.7 + sector * 1.0472);
+      tint = coreColor();
+      vec3 spectral = spectrum(sector / 6.0 - u_time * 0.11);
+      vec3 glass = mix(tint, spectral * spectral, 0.45) * (0.4 + 0.66 * halfFace);
+      body = glass * (0.45 + shine);
+      body += vec3(0.46) * shine * shine * halfFace;
+      float lens = 1.0 - smoothstep(0.76 - aa, 0.76 + aa, d);
+      float cut = coreCut(v_uv);
+      float hot = 1.0 - smoothstep(-aa, aa, cut);
+      vec3 face = tint * (0.036 + 0.09 * exp(-abs(cut) * 8.0));
+      body = mix(body, face, lens) + hot * mix(tint, vec3(1.0), 0.82) * 2.20;
+      edge = mix(tint, vec3(1.0), 0.23 + shine * 0.69);
+      glow += 1.1;
+    } else if (shape == 5) {
+      // Triangular lens nested in a hexagonal crystal. Rotate the external
+      // facets against a stable central silhouette so it stays easy to track.
+      vec2 p = rot2(u_time * 0.64) * v_uv;
+      sd = sdHexagon(p, 0.89);
+      float angle = atan(p.y, p.x + 1e-8);
+      float sector = floor(angle * 0.95493);
+      float halfFace = step(0.0, sin(angle * 6.0));
+      float shine = 0.5 + 0.5 * cos(u_time * 1.7 + sector * 1.0472);
+      float prism = sdTriangle(vec2(v_uv.x, -v_uv.y), 0.56);
+      float lens = 1.0 - smoothstep(-aa, aa, prism);
+      float trim = exp(-abs(prism) / max(0.018, aa * 0.75));
+      body = tint * (0.10 + 0.48 * halfFace) * (0.64 + shine);
+      body += vec3(0.18, 0.40, 0.78) * shine * shine * halfFace;
+      body = mix(body, tint * (0.14 + 0.45 * step(0.0, v_uv.x)), lens);
+      body += (tint + vec3(0.83)) * trim * 1.35;
+      body += vec3(1.25) * exp(-d * d * 58.0);
+      edge = mix(tint, vec3(1.0), 0.34 + shine * 0.58);
+    } else {
+      // Eight distinct points cut from alternating long and short blades.
+      vec2 p = rot2(u_time * 0.94) * v_uv;
+      float a = atan(p.y, p.x + 1e-8);
+      float sector = floor(a * 1.27324 + 0.5);
+      vec2 blade = rot2(sector * 0.785398) * p;
+      float tip = 0.94 + 0.12 * cos(sector * 3.14159);
+      // Both blade lengths meet at the same valley, without a radial seam.
+      float slope = (tip - 0.454) / 0.188;
+      sd = (blade.x + slope * abs(blade.y) - tip) * inversesqrt(1.0 + slope * slope);
+      float glint = 0.5 + 0.5 * sin(sector * 0.785398 + u_time * 1.5);
+      body = tint * (0.20 + step(0.0, blade.y) * 0.67 + glint * 0.12);
+      body = mix(tint * 0.09, body, smoothstep(0.29, 0.33, d));
+      body += tint * exp(-abs(d - 0.32) * 34.0);
+      body += vec3(0.96, 0.84, 0.58) * exp(-d * d * 112.0);
+      edge = mix(tint, vec3(1.0), 0.07 + glint * 0.42);
+    }
+    mask = 1.0 - smoothstep(-aa, aa, sd);
+    float bevel = exp(-abs(sd) / max(aa * 0.85, 0.019));
+    float halo = exp(-max(sd, 0.0) * 5.2) * (1.0 - mask) * (1.0 - smoothstep(1.36, 1.98, d));
+    emission = body * mask + edge * bevel * (0.93 + glow * 0.28);
+    emission += tint * halo * (0.12 + glow * 0.086);
   }
 
-  if (alpha < 0.002) discard;
-  fragColor = vec4(col * alpha, alpha);
+  fragColor = vec4(emission, mask) * v_color.a;
 }
 `;
 
@@ -253,7 +294,6 @@ layout(location = 2) in vec2  a_p1;
 layout(location = 3) in float a_thickness;
 layout(location = 4) in vec4  a_color;
 layout(location = 5) in float a_glow;
-layout(location = 6) in float a_form_progress;
 
 uniform vec2  u_resolution;
 uniform vec2  u_camera;
@@ -265,8 +305,6 @@ out float v_len;
 out float v_thickness;
 out vec4  v_color;
 out float v_glow;
-out float v_form_progress;
-out vec2  v_p0_proj;
 out float v_pad;
 
 vec2 projectGlobe(vec2 rel) {
@@ -292,7 +330,7 @@ void main() {
   vec2 dir = len > 0.0001 ? delta / len : vec2(1.0, 0.0);
   vec2 perp = vec2(-dir.y, dir.x);
 
-  float pad = a_thickness * 5.2 + 16.0;
+  float pad = a_thickness * 2.75 + 9.0;
   float along = (a_quad.x * 0.5 + 0.5) * len + a_quad.x * pad;
   float side  = a_quad.y * pad;
 
@@ -306,8 +344,6 @@ void main() {
   v_thickness     = a_thickness;
   v_color         = a_color;
   v_glow          = a_glow;
-  v_form_progress = a_form_progress;
-  v_p0_proj       = p0;
   v_pad           = pad;
 }
 `;
@@ -320,8 +356,6 @@ in float v_len;
 in float v_thickness;
 in vec4  v_color;
 in float v_glow;
-in float v_form_progress;
-in vec2  v_p0_proj;
 in float v_pad;
 
 uniform float u_time;
@@ -329,69 +363,86 @@ uniform float u_beam_density; // auto-attenuates per-beam energy when 100s of be
 
 out vec4 fragColor;
 
+// Always cover the physical segment, including the first frame of warning
+// sights. A moving pulse conveys direction without hiding part of the beam.
 void main() {
-  float effectiveLen = max(v_len * clamp(v_form_progress, 0.05, 1.0), 0.5);
-  float clampedX = clamp(v_uv.x, 0.0, effectiveLen);
-  vec2 nearest = vec2(clampedX, 0.0);
-  float dist = length(v_uv - nearest);
-  float r = max(v_thickness * 0.5, 0.6);
+  vec2 q = v_uv - vec2(clamp(v_uv.x, 0.0, v_len), 0.0);
+  float dist = length(q);
+  if (dist >= v_pad) discard;
+  float r = max(v_thickness * 0.5, 0.52);
+  float feather = 1.0 - smoothstep(v_pad * 0.61, v_pad, dist);
+  float center = 1.0 - smoothstep(0.0, max(1.08, 0.52 * r + 0.42), dist);
+  float strength = min(v_glow * 0.38, 1.0);
+  float rim = exp(-abs(dist - r * 0.72) / (0.31 + 0.13 * r));
+  float haze = exp(-dist / (1.10 + 0.82 * r));
+  vec2 tip = v_uv - vec2(v_len, 0.0);
+  float flare = exp(-dot(tip, tip) / (2.0 + r * r * 1.4));
+  float pulse = max(0.0, cos(v_uv.x * 0.043 - u_time * 19.0));
+  pulse *= pulse;
+  pulse *= pulse;
 
-  // Seamless radial feather mask guarantees zero rectangular quad clipping at beam tips.
-  float edgeFeather = 1.0 - smoothstep(v_pad * 0.52, v_pad * 0.96, dist);
-  if (edgeFeather <= 0.001) discard;
-
-  float t = clamp(v_uv.x / max(effectiveLen, 1.0), 0.0, 1.0);
-
-  // Tight vibrant optical core + controlled halo (tinted instead of flat white washout!).
-  float core = exp(-pow(dist / (r * 0.72), 2.0) * 2.2);
-  float midGlow = exp(-dist / (r * 1.55 + 1.8));
-  float wideGlow = exp(-dist / (r * 3.0 + 3.6)) * 0.24;
-
-  // Travelling photon interference pulse along the light ray.
-  float phase = dot(v_p0_proj, vec2(0.017, 0.023));
-  float ripple = 0.84 + 0.16 * sin(v_uv.x * 0.14 - u_time * 34.0 + phase);
-  float shimmer = 0.90 + 0.10 * cos(v_uv.x * 0.06 + u_time * 18.0);
-
-  // Rich lateral spectral dispersion fringe (vivid RGB chromatic prism separation).
-  float sideNorm = v_uv.y / max(r * 2.2, 1.0);
-  vec3 fringe = vec3(
-    smoothstep(-0.1, 1.3, sideNorm),
-    1.0 - abs(sideNorm) * 0.6,
-    smoothstep(-0.1, 1.3, -sideNorm)
-  );
-  vec3 dispersed = mix(v_color.rgb, v_color.rgb * 0.52 + fringe * 0.72, 0.58 * midGlow);
-
-  // Emitter origin flare & impact tip flare.
-  float originFlare = exp(-length(v_uv) / (r * 2.1 + 3.0)) * 0.48;
-  float tipFlare    = exp(-length(v_uv - vec2(effectiveLen, 0.0)) / (r * 2.4 + 3.5)) * 0.65;
-  float endFade     = smoothstep(0.0, 0.03, t) * (0.74 + 0.26 * (1.0 - t));
-
-  // Keep beam cores richly tinted with their shard hue instead of blowing out to pure white!
-  vec3 coreTint = mix(v_color.rgb, vec3(1.0), 0.36 * u_beam_density);
-  float energy = ((core * 1.25 + midGlow * 0.62 + wideGlow) * ripple * shimmer * (0.82 + 0.18 * endFade)
-               + originFlare + tipFlare) * edgeFeather;
-
-  vec3 col = (dispersed * (0.85 + min(v_glow, 3.0) * 0.28) * (midGlow * 0.85 + wideGlow + originFlare * 0.6 + tipFlare * 0.75)
-           + coreTint * (core * (0.95 + min(v_glow, 2.5) * 0.24) + tipFlare * 0.35)) * edgeFeather * u_beam_density;
-
-  float alpha = clamp(energy * u_beam_density, 0.0, 1.2) * v_color.a;
-  if (alpha < 0.002) discard;
-
-  fragColor = vec4(col * v_color.a, alpha);
+  vec3 tint = v_color.rgb * v_color.rgb;
+  vec3 fringe = v_uv.y > 0.0 ? vec3(0.85, 0.13, 0.68) : vec3(0.12, 0.35, 1.0);
+  vec3 outline = mix(tint, fringe, 0.31 * strength);
+  vec3 light = mix(tint, vec3(1.0), 0.25 * strength) * center * (0.98 + 0.35 * pulse);
+  light += outline * rim * (0.21 + 0.22 * strength);
+  light += tint * tint * (0.35 + 0.12 * pulse) * haze * strength;
+  light += mix(tint, vec3(1.0), 0.33) * flare * strength;
+  // Only attenuate the wider light spill twice. Dense builds retain their
+  // fine filaments while the dark spaces between beams remain open.
+  float density = mix(u_beam_density, 1.0, center);
+  fragColor = vec4(light * (density * u_beam_density * v_color.a * feather), 0.0);
 }
 `;
 
-// ─── 3. Deep-Space Starfield + Sapphire Crystal Globe + Caustics ────────
+// ─── 3. Nebula atlas & spherical playfield ───────────────────────────
 
-export const GRID_VERT = `#version 300 es
+// Bake the expensive parts of the sky once. All noise is periodic so the
+// camera can move continuously through the field, including over the poles.
+export const NEBULA_FRAG = `#version 300 es
 precision highp float;
 
-layout(location = 0) in vec2 a_pos;
-out vec2 v_uv;
+in vec2 v_uv;
+out vec4 fragColor;
+
+float hash21(vec2 p) {
+  vec3 h = fract(p.xyx * vec3(0.1031, 0.1030, 0.0973));
+  h += dot(h, h.yzx + 33.33);
+  return fract((h.x + h.y) * h.z);
+}
+
+float noise(vec2 uv, float scale) {
+  vec2 p = uv * scale;
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  vec2 a = mod(i, scale);
+  vec2 b = mod(i + 1.0, scale);
+  return mix(mix(hash21(a), hash21(vec2(b.x, a.y)), f.x),
+             mix(hash21(vec2(a.x, b.y)), hash21(b), f.x), f.y);
+}
+
+float fbm(vec2 p, float scale) {
+  float f = 0.0;
+  float weight = 0.426;
+  for (int i = 0; i < 6; i++) {
+    f += weight * noise(p, scale);
+    p = vec2(p.y, -p.x) + vec2(0.23, 0.81);
+    scale *= 2.0;
+    weight *= 0.59;
+  }
+  return f;
+}
 
 void main() {
-  gl_Position = vec4(a_pos, 0.0, 1.0);
-  v_uv = a_pos * 0.5 + 0.5;
+  vec2 p = v_uv;
+  vec2 curl = vec2(fbm(p, 4.0), fbm(p + 0.35, 5.0)) - 0.5;
+  p += 0.23 * curl;
+  float dust = fbm(p, 13.0);
+  float smoke = fbm(p + dust * vec2(-0.08, 0.04), 7.0);
+  float filament = abs(smoke - 0.48);
+  float spark = hash21(gl_FragCoord.xy);
+  fragColor = vec4(dust, smoke, exp(-filament * 21.0), spark);
 }
 `;
 
@@ -400,12 +451,14 @@ precision highp float;
 
 in vec2 v_uv;
 
-uniform vec2  u_resolution;
-uniform vec2  u_camera;
-uniform vec3  u_cam_normal;
-uniform vec3  u_cam_east;
-uniform vec3  u_cam_north;
-uniform vec2  u_shake;
+uniform vec2 u_resolution;
+uniform sampler2D u_nebula;
+uniform float u_dither;
+uniform vec2 u_drift;
+uniform vec3 u_cam_normal;
+uniform vec3 u_cam_east;
+uniform vec3 u_cam_north;
+uniform vec2 u_shake;
 uniform float u_arena_radius;
 uniform float u_time;
 uniform float u_intensity;
@@ -413,134 +466,86 @@ uniform float u_boss_mood;
 
 out vec4 fragColor;
 
-float hash21(vec2 p) {
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
-  return fract(p.x * p.y);
+// One jittered star per cell. Rare bright ones have a small diffraction cross.
+vec3 stars(vec2 p, float period, float brightness) {
+  vec2 cell = p / period;
+  vec3 h = fract(floor(cell).xyx * vec3(0.1031, 0.1030, 0.0973));
+  h += dot(h, h.yxz + 33.33);
+  vec3 star = fract((h.xxy + h.yxx) * h.zyx);
+  vec2 q = (fract(cell) - star.xy * 0.80 - 0.1) * period;
+  float radius = 0.19 + 0.56 * star.z;
+  float d2 = dot(q, q);
+  float light = exp(-d2 / (radius * radius));
+  if (star.z > 0.965) {
+    float rays = exp(-min(abs(q.x), abs(q.y)) * 4.0 - d2 * 0.059);
+    light += 0.24 * rays + 0.11 * exp(-d2 * 0.22);
+    light *= 1.0 + 0.32 * sin(u_time * 1.6 + 44.0 * star.x);
+  }
+  vec3 tint = mix(vec3(0.14, 0.41, 1.0), vec3(1.0, 0.69, 0.86), star.x);
+  return tint * (brightness * light * star.z * star.z);
 }
 
-// Smooth dual-layer optical caustics on sphere normal.
-float causticWave(vec3 n, float t) {
-  float a = sin(n.x * 13.0 + n.y * 9.0 + t * 0.9) * cos(n.z * 11.0 - n.x * 7.0 - t * 0.7);
-  float b = sin(n.y * 17.0 - n.z * 12.0 + t * 1.15) * cos(n.x * 14.0 + n.y * 10.0 + t * 0.6);
-  float c = abs(a + b) * 0.5;
-  return pow(clamp(1.0 - c, 0.0, 1.0), 3.6);
+vec3 starfield(vec2 screen) {
+  // Two separately drifting layers. Shape the dust into a broken arc around
+  // the player, leaving the central region darker for dodging and targeting.
+  vec2 p = screen / max(800.0, min(u_resolution.x, u_resolution.y) * 1.18);
+  vec2 uv = 0.5 + p * 0.60 + u_drift * 0.000047 + vec2(u_time * 0.00055, 0.0);
+  vec4 nebula = texture(u_nebula, uv);
+  vec4 veil = texture(u_nebula, uv.yx * 1.93 + u_drift * 0.000078 + 0.36);
+  float fold = p.y + 0.52 * p.x + nebula.x * 0.43 - 0.21;
+  float lane = abs(fold) - 0.33 + 0.33 * (nebula.y - 0.5);
+  float arc = exp(-lane * lane * 26.0);
+  float shell = smoothstep(0.02, 0.29, dot(p, p));
+  float mist = smoothstep(0.29, 0.73, nebula.x) * (0.45 + 0.8 * veil.r);
+  float wisps = (0.17 + 0.70 * nebula.z + 0.21 * veil.b) * mist;
+  float grit = 0.74 + nebula.a * 0.52;
+  float glow = (0.12 + arc * 0.88) * (0.16 + shell * 0.84) * wisps * grit;
+  float hue = smoothstep(0.23, 0.70, nebula.y + 0.35 * p.x + 0.15 * (veil.g - 0.5));
+  vec3 pigment = mix(vec3(0.004, 0.071, 0.198), vec3(0.095, 0.014, 0.208), hue);
+  pigment = mix(pigment, vec3(0.164, 0.009, 0.098), u_boss_mood * 0.62);
+  vec3 space = vec3(0.002, 0.0032, 0.011) + pigment * glow * (0.95 + 0.30 * u_intensity);
+  space += vec3(0.001, 0.002, 0.009) * (mist + shell);
+  space += stars(screen + u_drift * 0.088, 15.0, 0.029 + glow * 0.46);
+  space += stars(screen + u_drift * 0.225, 39.0, 0.198);
+  return space;
 }
 
 void main() {
-  vec2 screen = (v_uv - 0.5) * u_resolution;
-  screen.y = -screen.y;
-  vec2 p = screen - u_shake;
-
+  vec2 screen = (v_uv - 0.5) * u_resolution * vec2(1.0, -1.0);
+  vec3 space = starfield(screen);
   float R = max(u_arena_radius, 1.0);
-  vec2 q = p / R;
-  float r2 = dot(q, q);
-  float r = sqrt(r2);
+  vec2 q = (screen - u_shake) / R;
+  float r = length(q);
+  float z = sqrt(max(0.0, 1.0 - dot(q, q)));
+  vec3 world = u_cam_east * q.x + u_cam_north * q.y + u_cam_normal * z;
+  float lat = asin(clamp(world.y, -1.0, 1.0));
+  float lon = atan(world.x, world.z + 1e-8);
 
-  // Deep space backdrop outside the globe limb (starfield + faint prismatic aurora).
-  if (r2 >= 1.0) {
-    vec3 space = vec3(0.004, 0.007, 0.018);
+  // Take the derivative before folding the grid into periodic lines. cos(lat)
+  // keeps meridians from bunching up around either pole.
+  vec2 grid = vec2(lon, lat) * (36.0 / 3.14159265);
+  vec2 pixel = max(fwidth(grid), vec2(0.0001));
+  vec2 minor = abs(fract(grid + 0.5) - 0.5) / pixel;
+  vec2 major = abs(fract(grid / 3.0 + 0.5) - 0.5) * 3.0 / pixel;
+  float polarFade = smoothstep(0.07, 0.35, cos(lat));
+  vec2 weight = vec2(polarFade, 1.0) * smoothstep(0.06, 0.38, z);
+  vec2 lines = 1.0 - smoothstep(vec2(0.0), vec2(0.98), minor);
+  vec2 axes = 1.0 - smoothstep(vec2(0.0), vec2(1.20), major);
+  float nodes = exp(-dot(minor, minor) * 0.49) * weight.x;
+  float marks = dot(lines * 0.006 + axes * 0.010, weight) + 0.055 * nodes;
+  vec3 ice = mix(vec3(0.14, 0.49, 1.0), vec3(0.63, 0.23, 1.0), u_boss_mood);
+  space += ice * marks;
 
-    // Subtle cosmic nebula wash.
-    float neb = 0.5 + 0.5 * sin(v_uv.x * 4.5 + v_uv.y * 2.8 + u_time * 0.08);
-    space += mix(vec3(0.008, 0.022, 0.048), vec3(0.024, 0.010, 0.042), neb) * 0.65;
-
-    // Crisp multi-layer procedural starfield.
-    for (int layer = 0; layer < 2; layer++) {
-      float scale = (layer == 0) ? 95.0 : 175.0;
-      vec2 sp = (screen + u_camera * (layer == 0 ? 0.02 : 0.04)) / scale;
-      vec2 cell = floor(sp);
-      vec2 f = fract(sp) - 0.5;
-      float rnd = hash21(cell + float(layer) * 31.7);
-      if (rnd > 0.87) {
-        vec2 jitter = vec2(hash21(cell + 7.1), hash21(cell + 19.3)) - 0.5;
-        float starD = length(f - jitter * 0.55);
-        float twinkle = 0.65 + 0.35 * sin(u_time * (2.2 + rnd * 4.0) + rnd * 40.0);
-        float star = exp(-starD * starD * 190.0) * twinkle * (layer == 0 ? 0.95 : 0.60);
-        vec3 starCol = mix(vec3(0.65, 0.88, 1.0), vec3(1.0, 0.90, 0.72), fract(rnd * 17.0));
-        space += starCol * star;
-      }
-    }
-
-    // Outer atmospheric Fresnel corona hugging the curved sphere limb!
-    float outerDist = r - 1.0;
-    float corona = exp(-outerDist * 14.0) * 0.52 + exp(-outerDist * 4.5) * 0.14;
-    vec3 coronaCol = mix(vec3(0.18, 0.76, 1.0), vec3(0.75, 0.32, 1.0), u_boss_mood * 0.65 + 0.18 * sin(u_time * 0.4));
-    space += coronaCol * corona * (0.85 + 0.35 * u_intensity);
-
-    fragColor = vec4(space, 1.0);
-    return;
-  }
-
-  // Exact orthographic inverse projection onto the unit sphere centered on parallel-transported camera frame.
-  float z = sqrt(max(0.0, 1.0 - r2));
-  vec3 localN = vec3(q.x, q.y, z);
-
-  vec3 camNormal = normalize(u_cam_normal);
-  vec3 camEast   = normalize(u_cam_east);
-  vec3 camNorth  = normalize(u_cam_north);
-
-  vec3 worldN = normalize(camEast * localN.x + camNorth * localN.y + camNormal * localN.z);
-
-  float lat = asin(clamp(worldN.y, -1.0, 1.0));
-  float lon = atan(worldN.x, worldN.z);
-
-  // Jewel-like obsidian-sapphire crystal glass base with physical Fresnel limb depth.
-  float fresnel = pow(1.0 - z, 2.8);
-  vec3 centerTint = mix(vec3(0.011, 0.020, 0.044), vec3(0.026, 0.012, 0.046), u_boss_mood * 0.65);
-  vec3 limbTint   = mix(vec3(0.045, 0.145, 0.245), vec3(0.165, 0.055, 0.240), u_boss_mood * 0.65);
-  vec3 col = mix(centerTint, limbTint, fresnel);
-
-  // Crisp anti-aliased meridian & parallel optical coordinate lines (15° minor, 45° major).
-  float lonStep = 3.14159265 / 12.0; // 15°
-  float latStep = 3.14159265 / 12.0;
-
-  float lonCoord = lon / lonStep;
-  float latCoord = lat / latStep;
-
-  float dLon = abs(fract(lonCoord + 0.5) - 0.5) / max(fwidth(lonCoord), 0.002);
-  float dLat = abs(fract(latCoord + 0.5) - 0.5) / max(fwidth(latCoord), 0.002);
-
-  // Fade meridian crowding cleanly near the poles.
-  float polarFade = smoothstep(0.08, 0.35, cos(lat));
-  float minorLon = (1.0 - smoothstep(0.0, 1.35, dLon)) * polarFade;
-  float minorLat = 1.0 - smoothstep(0.0, 1.35, dLat);
-
-  float dLonMaj = abs(fract(lonCoord / 3.0 + 0.5) - 0.5) * 3.0 / max(fwidth(lonCoord), 0.002);
-  float dLatMaj = abs(fract(latCoord / 3.0 + 0.5) - 0.5) * 3.0 / max(fwidth(latCoord), 0.002);
-  float majorLon = (1.0 - smoothstep(0.0, 1.65, dLonMaj)) * polarFade;
-  float majorLat = 1.0 - smoothstep(0.0, 1.65, dLatMaj);
-
-  // Subtle glowing micro-beacons at grid intersections.
-  float node = minorLon * minorLat;
-  float majorNode = majorLon * majorLat;
-
-  vec3 gridCol = mix(vec3(0.14, 0.56, 0.86), vec3(0.62, 0.30, 0.95), u_boss_mood * 0.55);
-  float gridVis = (0.35 + 0.65 * z);
-  col += gridCol * (minorLon + minorLat) * 0.085 * gridVis;
-  col += mix(gridCol, vec3(0.62, 0.94, 1.0), 0.45) * (majorLon + majorLat) * 0.135 * gridVis;
-  col += vec3(0.55, 0.92, 1.0) * (node * 0.16 + majorNode * 0.34) * gridVis;
-
-  // Dual-wave prismatic refractive caustics flowing across the glass globe.
-  float c1 = causticWave(worldN, u_time * 0.72);
-  float c2 = causticWave(worldN * 1.35 + vec3(0.7, -0.4, 0.3), -u_time * 0.55);
-  vec3 causticCol = mix(vec3(0.10, 0.48, 0.78), vec3(0.45, 0.24, 0.85), c2);
-  col += causticCol * (c1 * 0.075 + c2 * 0.055) * (0.75 + u_intensity * 0.95) * (0.4 + 0.6 * z);
-
-  // Glowing polar vortex rings at |lat| > 1.0 rad (~57°).
-  float absLat = abs(lat);
-  float polarZone = smoothstep(0.95, 1.38, absLat);
-  if (polarZone > 0.001) {
-    float polarRings = 0.5 + 0.5 * sin(absLat * 26.0 - u_time * 2.8);
-    col += vec3(0.32, 0.88, 1.0) * polarZone * (0.14 + 0.16 * polarRings);
-  }
-
-  // Sharp inner iridescent limb edge highlight.
-  float rimGlow = smoothstep(0.86, 1.0, r) * (1.0 - smoothstep(0.992, 1.001, r));
-  vec3 rimTint = mix(vec3(0.35, 0.88, 1.0), vec3(0.86, 0.42, 1.0), u_boss_mood * 0.65);
-  col += rimTint * rimGlow * (0.58 + 0.25 * u_intensity);
-
-  fragColor = vec4(col, 1.0);
+  // A thin atmosphere at ultrawide aspect ratios and ripples in polar zones.
+  float polar = smoothstep(1.00, 1.44, abs(lat)) * weight.y;
+  float rings = 0.5 + 0.5 * sin(abs(lat) * 56.0 - u_time * 2.3);
+  float limb = abs(r - 1.0);
+  float rim = 0.44 * exp(-limb * 330.0) + 0.068 * exp(-limb * 18.0);
+  space += ice * (rim + polar * (0.008 + 0.022 * rings * rings));
+  // Decorrelate quantization on the RGBA8 fallback. Keep the pattern fixed in
+  // screen space to avoid crawling noise when the player is stationary.
+  float dither = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(0.06711, 0.005837))));
+  fragColor = vec4(space + (dither - 0.5) * u_dither, 1.0);
 }
 `;
 
@@ -570,8 +575,8 @@ out vec4 fragColor;
 
 vec3 prefilter(vec3 c) {
   float br = max(c.r, max(c.g, c.b));
-  const float threshold = 0.58;
-  const float knee = 0.42;
+  const float threshold = 0.74;
+  const float knee = 0.30;
   float soft = clamp(br - threshold + knee, 0.0, 2.0 * knee);
   soft = (soft * soft) / (4.0 * knee + 0.00001);
   float contrib = max(soft, br - threshold) / max(br, 0.0001);
@@ -637,7 +642,7 @@ void main() {
 }
 `;
 
-// ─── 5. Final Composite (ACES Filmic + Persistence + Combat Flashes) ───
+// ─── 5. Final Composite (Optical + Persistence + Combat Flashes) ───
 
 export const COMPOSITE_FRAG = `#version 300 es
 precision highp float;
@@ -661,35 +666,31 @@ vec3 thinFilmSpectrum(float phase) {
   return 0.52 + 0.48 * cos(6.2831853 * (phase + vec3(0.00, 0.31, 0.64)));
 }
 
-// Chroma-Preserving Optical Tone Mapping + Thin-Film Interference at Extreme Photon Overlap!
-// Prevents late-game 1,000+ overlapping beam storms from collapsing into a blinding flat white blob:
-// instead, dense photon intersections refract into iridescent jewel filaments & stained-glass interference!
+// Compress HDR light while preserving the colors of overlapping beams.
 vec3 opticalPrismTonemap(vec3 hdr, vec2 uv, float t) {
   float peak = max(hdr.r, max(hdr.g, hdr.b));
   if (peak < 0.0001) return vec3(0.0);
 
-  // Extract normalized chromaticity (hue + saturation) BEFORE compressing luminance.
+  // Normalize hue and saturation before compressing luminance.
   vec3 chroma = hdr / peak;
-  // Slightly deepen saturation so overlapping pastels stay jewel-rich.
+  // Saturate the highlights without losing detail in dark nebulae.
   float luma = dot(chroma, vec3(0.2126, 0.7152, 0.0722));
-  vec3 richChroma = clamp(mix(vec3(luma), chroma, 1.28), 0.0, 1.0);
+  vec3 richChroma = clamp(mix(vec3(luma), chroma, 1.02 + 0.17 * smoothstep(0.02, 0.7, peak)), 0.0, 1.0);
 
-  // Logarithmic optical compression keeps late-game peak energy readable instead of clipping to 1.0 white.
+  // Keep sharp highlights with a soft knee above white.
   float compressed = peak / (1.0 + peak * 0.62);
   float softKnee = 1.0 - exp(-peak * 1.15);
   float finalLuma = mix(compressed, softKnee, 0.45);
 
   vec3 baseMapped = richChroma * finalLuma;
 
-  // Optical Thin-Film Spectral Interference when intense beams pile up (peak > 1.35):
-  // Channels excess photon density into animated iridescent diffraction fringes instead of whiteout!
-  float excess = max(0.0, peak - 1.35);
+  // Refract dense beam intersections into animated thin-film fringes.
+  float excess = max(0.0, peak - 2.2);
   if (excess > 0.001) {
     float density = log(1.0 + excess);
     float ripple = sin(uv.x * 16.0 - uv.y * 12.0 + t * 2.4 + density * 2.8) * 0.14;
     vec3 film = thinFilmSpectrum(density * 0.58 + ripple + dot(chroma, vec3(0.3, 0.5, 0.7)));
     float blend = clamp(density * 0.36, 0.0, 0.68);
-    // Keep narrow incandescent core filaments while infusing surrounding overlap with prismatic color!
     vec3 interferometric = mix(baseMapped, film * (0.76 + 0.24 * clamp(density * 0.3, 0.0, 1.0)), blend);
     return mix(interferometric, vec3(1.0, 0.99, 1.0), smoothstep(4.5, 22.0, excess) * 0.22);
   }
@@ -701,34 +702,34 @@ void main() {
   float r2 = dot(centered, centered);
 
   // Radial spectral chromatic aberration — subtle during calm, kicks on intense builds / hits.
-  float caAmt = (0.0008 + u_intensity * 0.0024 + u_damage_flash * 0.0055) * u_bloom_scale;
+  float caAmt = (0.00024 + u_intensity * 0.00065 + u_damage_flash * 0.0035) * u_bloom_scale;
   vec2 caDir = centered * caAmt * (0.4 + r2 * 2.4);
 
-  vec3 scene = vec3(
-    texture(u_scene, v_uv + caDir).r,
-    texture(u_scene, v_uv).g,
-    texture(u_scene, v_uv - caDir).b
-  );
+  vec3 scene = texture(u_scene, v_uv).rgb;
+  if (u_bloom_scale > 0.5) {
+    scene.r = texture(u_scene, v_uv + caDir).r;
+    scene.b = texture(u_scene, v_uv - caDir).b;
+  }
 
-  // Multi-octave Dual Kawase bloom — capped smoothly so late-game storms stay crisp & colorful!
+  // Bound the glow from dense light sources before blending.
   vec3 rawBloom = texture(u_bloom, v_uv).rgb;
-  // Soft-compress bloom energy BEFORE adding so bloom never washes out the whole screen in white.
   float bloomPeak = max(rawBloom.r, max(rawBloom.g, rawBloom.b));
   vec3 bloom = rawBloom / (1.0 + bloomPeak * 0.55);
-  float bloomGain = (0.46 + 0.28 * log(1.0 + u_intensity * 1.8)) * u_bloom_scale;
+  float bloomGain = (0.29 + 0.08 * log(1.0 + u_intensity * 1.8)) * u_bloom_scale;
 
-  // Temporal light persistence (silky laser afterglow without milky fog).
-  vec3 prev = texture(u_prev, v_uv).rgb;
-  float prevPeak = max(prev.r, max(prev.g, prev.b));
-  vec3 prevSafe = prev / (1.0 + prevPeak * 0.85);
-  float persist = (0.11 + u_intensity * 0.04) * clamp(u_bloom_scale, 0.35, 1.0);
-
-  vec3 hdr = scene + bloom * bloomGain + prevSafe * persist;
+  vec3 hdr = scene + bloom * bloomGain;
+  // Reduced effects skip the previous-frame sample and chromatic aberration.
+  if (u_bloom_scale > 0.5) {
+    vec3 prev = texture(u_prev, v_uv).rgb;
+    float prevPeak = max(prev.r, max(prev.g, prev.b));
+    vec3 prevSafe = prev / (1.0 + prevPeak * 0.85);
+    hdr += prevSafe * (0.065 + u_intensity * 0.02) * u_bloom_scale;
+  }
 
   // Prismatic milestone / level-up / shield-break flash.
   if (u_screen_flash > 0.001) {
-    float radialFlash = smoothstep(0.95, 0.05, sqrt(r2));
-    hdr += vec3(0.32, 0.82, 1.0) * u_screen_flash * (0.12 + 0.18 * radialFlash);
+    float radialFlash = 1.0 - smoothstep(0.05, 0.95, sqrt(r2));
+    hdr += vec3(0.32, 0.82, 1.0) * u_screen_flash * (0.042 + 0.055 * radialFlash);
   }
 
   // Damage flash & low-HP heartbeat crimson vignette.
@@ -742,26 +743,16 @@ void main() {
   }
 
   // Subtle theatrical vignette framing the spherical arena.
-  float vig = 1.0 - r2 * 0.46;
+  float vig = 1.0 - r2 * 0.88;
   hdr *= clamp(vig, 0.48, 1.0);
 
-  // Chroma-Preserving Optical Interference Tonemap + crisp sRGB gamma.
+  // Tone-map and encode in sRGB.
   vec3 mapped = opticalPrismTonemap(hdr * 1.05, v_uv, u_time);
-  vec3 srgb = pow(clamp(mapped, 0.0, 1.0), vec3(1.0 / 2.2));
+  // Preserve fine gradients in the dark sky and avoid elevating the black floor.
+  vec3 linear = clamp(mapped, 0.0, 1.0);
+  vec3 srgb = mix(12.92 * linear, 1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055,
+                  step(vec3(0.0031308), linear));
 
   fragColor = vec4(srgb, 1.0);
-}
-`;
-
-export const COPY_FRAG = `#version 300 es
-precision highp float;
-
-in vec2 v_uv;
-uniform sampler2D u_tex;
-
-out vec4 fragColor;
-
-void main() {
-  fragColor = texture(u_tex, v_uv);
 }
 `;

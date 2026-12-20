@@ -1,23 +1,33 @@
-# Prism 2.0
+# Prism
 
 [![Play Live](https://img.shields.io/badge/Play%20Live-prism.ericrolph.workers.dev-38bdf8)](https://prism.ericrolph.workers.dev/)
 [![Rust + WASM](https://img.shields.io/badge/Rust-WebAssembly%20%2B%20GLSL-f97316?logo=rust&logoColor=white)](https://github.com/eric-rolph/prism-game)
 
-Auto-firing light, refracted through shards you collect — paired with **hostile Ghost Player Sniper Duels**, **cumulative Optical Mastery + RMB Dead-Eye Overdrive**, **6 multi-phase bosses**, **4 playable Prism Cores**, and a **6-movement procedural classic/modern Web Audio soundtrack**. Built in **Rust + WebAssembly + WebGL2 + TypeScript** and deployed to **Cloudflare Workers + SQLite Durable Objects** (~118 kB gzip, zero external assets, strict `default-src 'none'` CSP).
+Prism is a browser action roguelite. Steer a crystal around a globe, refract your auto-fire through shards, and duel ghost snipers. Choose a three-minute score chase or the full six-boss run.
 
 **[▶ Play Live at prism.ericrolph.workers.dev](https://prism.ericrolph.workers.dev/)**
 
 <p align="center">
   <a href="https://prism.ericrolph.workers.dev/">
-    <img src="docs/preview-title.png" alt="Prism 2.0 asymmetric editorial title screen with 4 playable Prism Cores, Pilot Callsign, and Live Ghost Net uplink" width="760" />
+    <img src="docs/preview-title.png" alt="Prism launch screen with three modes and four playable cores" width="760" />
   </a>
 </p>
 
 <p align="center">
   <a href="https://prism.ericrolph.workers.dev/">
-    <img src="docs/preview.png" alt="Prism 2.0 live combat — hostile Pink Ghost Player Sniper painting a live laser sightline, Optical Mastery & Dead-Eye HUD, and Phase Dash reach" width="760" />
+    <img src="docs/preview.png" alt="Rift Rush with three numbered gates, a countdown, and the Phase Blade core" width="760" />
   </a>
 </p>
+
+## Pick a run
+
+- **Rift Rush** opens a route every 12 seconds, starting at 0:02. Steer through gates 1, 2, and 3 in order within eight seconds. Each gate restores your dash. The third fires a shockwave that clears shots, shatters nearby enemies, and strikes the boss. A missed route costs the bonus, and you can try the next one.
+- **Classic** is the 15-minute run with six bosses, golden obelisks, ghost duels, and optional Endless play.
+- **Daily** uses the same rules as Classic with one shared starting seed per UTC day.
+
+Rush gives you 15 chances to link a route. Sentinel, Hydra, and Void Prism arrive at 0:30, 1:30, and 2:30. Each retreats after 30 seconds. Defeat a boss within its window for a relic chest. Each link and boss defeat is worth 500 points. Surviving to 3:00 adds another 500.
+
+**Records** keeps five local scores for Rush and five for Classic and Daily together. Retry a saved seed with the original core. Previous daily seeds open in Classic. Rush uses the ghost roster for opponents and keeps its scores and duel results local.
 
 ## Controls
 
@@ -28,7 +38,7 @@ Auto-firing light, refracted through shards you collect — paired with **hostil
   - `Space` / `Shift` — **Phase Dash** (scales from `125M → 317M+` with `Phase Step` & `Momentum` and leaves a damaging **Chromatic Warp Ribbon**)
   - `1` / `2` / `3` — pick shard / evolution / Hyper-Prism Overclock (`R` Reroll, `X` Skip, click `BANISH` on any card to permanently prune it) · `Esc` — Pause & Build Spectrum
 - **Twin-Stick Gamepad:** Left stick / D-pad move · **Right stick** steers the optical crosshair · `RT`/`RB` snipe/track · `LB` Dead-Eye Overdrive · `A`/`LT` Phase Dash · `Start` pause · D-pad + `A`/`Y`/`B` in shard picker
-- **Touch:** Drag anywhere for a virtual analog stick · Double-tap to Dash
+- **Touch** — Drag to steer. Tap to snipe or hold and follow a moving ghost. Aim with a second finger while steering. Double-tap or use the cyan button to dash. Sweep from the charged gold button to mark Dead-Eye targets.
 
 ## Core Loop, Ghost Sniper Duels & 6-Boss Escalation
 
@@ -44,7 +54,7 @@ Auto-firing light, refracted through shards you collect — paired with **hostil
    - Choose *Sniper Lens*, *Phase Blade*, *Refraction Nova*, or *Resonance Conduit* on launch.
    - Fight 13 distinct enemy behaviors including **Weaver** laser-tether pairs, **Reflector** directional mirror shields (flank or snipe rear weakpoint), **Anchor** gravity wells, **Stalker** predictive teleporters, and fleeing golden **Carrier** loot beetles.
 3. **Hostile Ghost Player Sniper Network, Resonance Surge Power-Up & Cumulative Optical Mastery:**
-   - Completed runs upload asynchronously to a **Cloudflare SQLite Durable Object** (`/api/ghosts`), letting real players' callsigns & builds invade other arenas as hostile Pink Spectral Snipers (plus 8 built-in Ace Phantoms & rare **Golden Ace Phantoms**).
+   - Qualifying Classic and Daily runs upload asynchronously to a **Cloudflare SQLite Durable Object** (`/api/ghosts`), letting real players' callsigns & builds invade other arenas as hostile Pink Spectral Snipers (plus 8 built-in Ace Phantoms & rare **Golden Ace Phantoms**).
    - **Immediate 4-Tier Build-Scaling Resonance Surge Power-Up:** Every single aim-trainer hit, Smooth Track tick, or boss weakpoint snipe immediately ignites & escalates **Resonance Surge** (`I · Focused → II · Amplified → III · Supercharged → IV · Hyper-Prism`), visibly haloing your prism and supercharging your **entire drafted build**:
      - Global build damage up to **`+220%`** (scaling multiplicatively with your Rank, total shard levels, active synergies, and evolutions across auto-beams, Halo, Arc, Minefield, Lance, Interference, and Barrier)
      - Auto-salvo fire rate up to **`+100%+`**, bonus extra Overdrive beam at Surge III+, faster move speed & Dash recharge, and **`1.5× → 6×` Global XP Vacuum**
@@ -79,8 +89,9 @@ Auto-firing light, refracted through shards you collect — paired with **hostil
 ## Local Development
 
 ```bash
-# Run deterministic Rust simulation, Resonance Surge, Ghost Duel, 6-boss & Dash scaling tests (26 tests)
+# Run the simulation tests and optional Rift Rush balance reports
 cargo test
+cargo test --release rush_report -- --ignored --nocapture
 
 # Build optimized release WebAssembly module
 wasm-pack build --release --target web --out-dir web/wasm --out-name prism
@@ -91,18 +102,22 @@ npm ci
 npm run dev
 ```
 
+For a repeatable local start, open `/?seed=2026&mode=rush` or `/?seed=2026` for Classic. The seed initializes the simulation. Steering, input timing, viewport size, and draft choices affect the outcome.
+
+The WebGL2 arena and audio are procedural. The launch screen uses original generated artwork in `web/public/refraction.webp` and a self-hosted Space Grotesk Latin font distributed under the [SIL Open Font License](web/public/Space-Grotesk-OFL.txt).
+
 ## Layout
 
 ```
 prism-game/
 ├── src/
 │   ├── lib.rs                      #[wasm_bindgen] surface + #[repr(C)] zero-copy GPU/popup/ghost structs
-│   ├── game/                       Modular simulation (mod, constants, globe, enemies, boss, weapons, combat, aim, progression, update, render)
+│   ├── game/                       Modular simulation (mod, constants, globe, enemies, boss, weapons, combat, aim, progression, rush, update, render)
 │   ├── spatial.rs                  Zero-allocation flat spatial hash grid (O(N) broadphase & separation)
 │   ├── shards.rs                   23 shard operators, 19 synergies, 5 evolutions, 4 Hyper-Prism Overclocks, Banish
 │   ├── entities.rs                 PrismCore archetypes, enemies, bosses, PrismObelisk & GhostProfile
 │   ├── math.rs                     Deterministic seeded xorshift RNG
-│   └── game_tests.rs               25 deterministic unit/smoke/ghost/boss/dash/banish tests + boss TTK harness
+│   └── game_tests.rs               Deterministic simulation tests and balance reports
 ├── worker/
 │   └── index.js                    Cloudflare Worker + SQLite Durable Object live Ghost Roster API (/api/ghosts)
 └── web/
@@ -110,6 +125,9 @@ prism-game/
     ├── public/                     Strict CSP _headers + geometric SVG favicon
     └── src/
         ├── main.ts                 Bootstrap, RAF loop, Core selector, Ghost sync, Banish/Relic modal, Dossier
+        ├── lobby.ts                Mode and core selection, controls, settings and art
+        ├── rifts.ts                Gate markers, link history and route guidance
+        ├── touch.ts                Steering, direct aiming and ability buttons
         ├── ghosts.ts               Client GhostNetwork sync (/api/ghosts + localStorage + Ace Phantom fallback)
         ├── renderer.ts             WebGL2 5-pass Dual Kawase HDR pipeline + beam density attenuation
         ├── shaders.ts              GLSL 300 ES — faceted SDFs, beams, globe/starfield, thin-film tonemap

@@ -14,6 +14,100 @@ fn new_game(seed: u32) -> Game {
     Game::new(1280.0, 800.0, seed)
 }
 
+// Observational tuning harness, deliberately excluded from CI. The pilot
+// pursues every open route, using the same exposed markers as the HUD.
+// cargo test --release rush_report -- --ignored --nocapture
+#[test]
+#[ignore]
+fn rush_report() {
+    for (w, h, mouse) in [
+        (1280.0, 800.0, false),
+        (390.0, 844.0, false),
+        (1280.0, 800.0, true),
+    ] {
+        for core in 0..4 {
+            let mut g = Game::new(w, h, 2026 + core as u32);
+            g.set_prism_core(core);
+            g.enable_rush();
+            let mut first_pick = None;
+            for frame in 0..12_000 {
+                if g.is_dead() {
+                    break;
+                }
+                if g.is_leveling_up() {
+                    first_pick.get_or_insert(g.time);
+                    resolve_level_up(&mut g, PickPolicy::FirstOffer);
+                }
+                let (steer, dash) = if g.rift_step() >= 0 {
+                    let delta = g.rift_screen_pos(g.rift_step() as u8) - g.screen_size * 0.5;
+                    (delta.normalize_or_zero(), delta.length() > g.dash_distance_px() + 30.0)
+                } else {
+                    survival_input(&g, frame, (100.0, 180.0))
+                };
+                g.set_input(steer.x, steer.y);
+                g.set_dash_input(dash);
+                if mouse {
+                    // Baseline mouse pilot ignores the duels, as an untrained
+                    // player might. This measures the cost of missing a shot.
+                    g.set_aim_input(140.0, 0.0, true, false, false);
+                }
+                g.update(DT);
+            }
+            println!(
+                "w={w} mouse={mouse} core={core} t={:.1} first={first_pick:?} rank={} links={} bosses={} kills={} dmg={:.0} score={}",
+                g.time, g.rank, g.rush_links(), g.boss_kills, g.kills_total, g.damage_taken(), g.score
+            );
+        }
+    }
+}
+
+// A slower pilot reacts five times per second, in eight directions. No
+// precise aiming, no dashing. Repeat after missing the first course to
+// catch openings that depend on a perfect first link.
+#[test]
+#[ignore]
+fn rush_report_opening() {
+    for (w, h) in [(1280.0, 720.0), (390.0, 844.0)] {
+        for miss in [false, true] {
+            for core in 0..4 {
+                let mut g = Game::new(w, h, 42 + core as u32);
+                g.set_prism_core(core);
+                g.enable_rush();
+                g.set_aim_input(100.0, 0.0, true, false, false);
+                let mut first_link = None;
+                let mut first_pick = None;
+                for frame in 0..2100 {
+                    if g.is_dead() {
+                        break;
+                    }
+                    if g.is_leveling_up() {
+                        first_pick.get_or_insert(g.time);
+                        resolve_level_up(&mut g, PickPolicy::FirstOffer);
+                    }
+                    if frame % 12 == 0 && frame >= 180 {
+                        let dir = if g.rift_step() >= 0 && (!miss || g.wave() > 0) {
+                            g.rift_screen_pos(g.rift_step() as u8) - g.screen_size * 0.5
+                        } else {
+                            Vec2::from_angle(frame as f32 * 0.018)
+                        };
+                        let eighth = std::f32::consts::FRAC_PI_4;
+                        let key = Vec2::from_angle((dir.to_angle() / eighth).round() * eighth);
+                        g.set_input(key.x, key.y);
+                    }
+                    g.update(DT);
+                    if g.rush_links() > 0 {
+                        first_link.get_or_insert(g.time);
+                    }
+                }
+                println!(
+                    "novice w={w} miss={miss} core={core} t={:.1} first={first_pick:?} linked={first_link:?} rank={} links={} dmg={:.0}",
+                    g.time, g.rank, g.rush_links(), g.damage_taken()
+                );
+            }
+        }
+    }
+}
+
 /// Deterministic wander input derived from the frame counter only.
 fn wander_input(frame: u32) -> Vec2 {
     let a = frame as f32 * 0.013;
@@ -1105,6 +1199,30 @@ fn soft_separation_keeps_overlapping_enemies_from_stacking() {
     assert!(g.enemies.len() >= 2);
     let sep = globe_distance(g.enemies[0].pos, g.enemies[1].pos);
     assert!(sep > 1.0, "overlapping enemies should separate, got dist {sep}");
+}
+
+#[test]
+fn ghost_targets_fit_phone_views_in_both_orientations() {
+    for (w, h) in [(320.0, 568.0), (844.0, 390.0)] {
+        for kind in 0..3 {
+            for seed in 1..=24 {
+                let mut g = Game::new(w, h, seed);
+                g.aim_tier = 1 + seed % 10;
+                g.aim_next_drill = kind;
+                g.aim_drill_cooldown = 0.0;
+                g.set_aim_input(0.0, 0.0, true, false, false);
+                for _ in 0..if kind == 1 { 240 } else { 1 } {
+                    g.update_aim_trainer(DT, DT, false);
+                    assert!(!g.aim_targets.is_empty());
+                    for t in &g.aim_targets {
+                        let offset = g.player_frame.delta_to(t.pos);
+                        assert!(offset.x.abs() + t.radius < w * 0.5);
+                        assert!(offset.y.abs() + t.radius < h * 0.5);
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]

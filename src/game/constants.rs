@@ -63,6 +63,14 @@ pub(super) const MAX_SPAWNS_PER_FRAME: u32 = 14;
 pub(super) const RANK_PRESSURE_START: u32 = 10;
 pub(super) const RANK_PRESSURE_END: u32 = 30;
 pub(super) const SESSION_LENGTH: f32 = 900.0; // 15 minutes
+// Rift Rush has fifteen 12-second waves. Each has one eight-second route.
+pub(super) const RUSH_LENGTH: f32 = 180.0;
+pub(super) const RUSH_WAVE: f32 = 12.0;
+pub(super) const RIFT_DELAY: f32 = 2.0;
+pub(super) const RIFT_WINDOW: f32 = 8.0;
+pub(super) const RIFT_BONUS: u32 = 500;
+pub(super) const RUSH_MOMENTUM_SPEED_PER_LEVEL: f32 = 0.12;
+pub(super) const RUSH_SHIELD_HP: f32 = 750.0;
 pub(super) const OVERDRIVE_START: f32 = 600.0; // 10 minutes
 pub(super) const WAVE_CLEAR_BANNER_DURATION: f32 = 1.5;
 
@@ -159,6 +167,10 @@ pub const AUDIO_DEADEYE_VOLLEY: u32 = 1 << 15;
 pub const AUDIO_OBELISK_CAPTURE: u32 = 1 << 16;
 pub const AUDIO_WEAKPOINT_CRIT: u32 = 1 << 17;
 pub const AUDIO_SURGE_TIER_UP: u32 = 1 << 18;
+pub const AUDIO_RIFT_OPEN: u32 = 1 << 19;
+pub const AUDIO_RIFT_TOUCH: u32 = 1 << 20;
+pub const AUDIO_RIFT_BURST: u32 = 1 << 21;
+pub const AUDIO_RIFT_EXPIRE: u32 = 1 << 22;
 
 // GPU SDF shape identifiers packed into CircleInstance::shape.
 pub(super) const SHAPE_ORB: f32 = 0.0;
@@ -168,6 +180,7 @@ pub(super) const SHAPE_CHEVRON: f32 = 3.0;
 pub(super) const SHAPE_RING: f32 = 4.0;
 pub(super) const SHAPE_PRISM: f32 = 5.0;
 pub(super) const SHAPE_STAR: f32 = 6.0;
+pub(super) const SHAPE_PLAYER: f32 = 7.0;
 
 // Floating combat popup kinds.
 pub(super) const POPUP_NORMAL: f32 = 0.0;

@@ -182,6 +182,31 @@ impl Game {
 
     // --- Boss milestones (6 multi-phase bosses across 15 minutes) ------
 
+    // Each Rush boss occupies the back half of a minute. A retreat forfeits
+    // the chest, but never prevents the next encounter from starting on time.
+    pub(super) fn update_rush_boss_window(&mut self) {
+        if self.time >= RUSH_LENGTH {
+            return;
+        }
+        if self.time % 60.0 < 30.0 {
+            if self.boss.as_ref().is_some_and(|b| b.state != BossState::Dying) {
+                self.boss = None;
+                self.projectiles.clear();
+            }
+            return;
+        }
+        if self.boss.is_some() {
+            return;
+        }
+        let distance = (self.screen_size.min_element() * 0.37).clamp(140.0, 310.0);
+        match (self.time / 60.0) as u32 {
+            0 if !self.sentinel_spawned => self.spawn_sentinel(distance, 14_000.0, RUSH_SHIELD_HP),
+            1 if !self.hydra_spawned => self.spawn_hydra(distance, 13_000.0),
+            2 if !self.void_prism_spawned => self.spawn_void_prism(distance, 105_000.0),
+            _ => {}
+        }
+    }
+
     pub(super) fn maybe_spawn_lattice(&mut self) {
         if self.lattice_spawned || self.time < LATTICE_SPAWN_TIME || self.boss.is_some() {
             return;
@@ -205,16 +230,19 @@ impl Game {
         if self.sentinel_spawned || self.time < SENTINEL_SPAWN_TIME || self.boss.is_some() {
             return;
         }
+        self.spawn_sentinel(self.screen_size.length() * 0.48, SENTINEL_HP, SENTINEL_SHIELD_HP);
+    }
 
+    fn spawn_sentinel(&mut self, distance: f32, hp: f32, shield_hp: f32) {
         self.sentinel_spawned = true;
         let angle = self.rng.angle();
         let dir = Vec2::new(angle.cos(), angle.sin());
         let mut pos = self.player.pos;
-        move_on_globe(&mut pos, dir * self.screen_size.length() * 0.48);
+        move_on_globe(&mut pos, dir * distance);
 
-        let mut b = make_boss_shell(BossKind::Sentinel, pos, SENTINEL_RADIUS, SENTINEL_HP, 0.0, 0.0);
+        let mut b = make_boss_shell(BossKind::Sentinel, pos, SENTINEL_RADIUS, hp, 0.0, 0.0);
         b.shield_angle = self.rng.angle();
-        b.shield_hp = [SENTINEL_SHIELD_HP; 3];
+        b.shield_hp = [shield_hp; 3];
         b.fire_timer = 0.0;
         self.boss = Some(b);
         self.projectiles.clear();
@@ -248,12 +276,16 @@ impl Game {
         if self.hydra_spawned || self.time < HYDRA_SPAWN_TIME || self.boss.is_some() {
             return;
         }
+        self.spawn_hydra(self.screen_size.length() * 0.48, HYDRA_HP_PER_LOBE);
+    }
+
+    fn spawn_hydra(&mut self, distance: f32, lobe_hp: f32) {
         self.hydra_spawned = true;
         let angle = self.rng.angle();
         let dir = Vec2::new(angle.cos(), angle.sin());
         let mut pos = self.player.pos;
-        move_on_globe(&mut pos, dir * self.screen_size.length() * 0.48);
-        let total_hp = HYDRA_HP_PER_LOBE * 3.0;
+        move_on_globe(&mut pos, dir * distance);
+        let total_hp = lobe_hp * 3.0;
         let mut b = make_boss_shell(
             BossKind::Hydra,
             pos,
@@ -262,7 +294,7 @@ impl Game {
             HYDRA_BODY_SPEED,
             HYDRA_CONTACT_DAMAGE,
         );
-        b.lobe_hp = [HYDRA_HP_PER_LOBE; 3];
+        b.lobe_hp = [lobe_hp; 3];
         b.lobe_alive = [true; 3];
         b.lobe_orbit = self.rng.angle();
         b.fire_timer = HYDRA_FIRE_INTERVAL * 0.5;
@@ -298,12 +330,16 @@ impl Game {
         if self.void_prism_spawned || self.time < VOID_PRISM_SPAWN_TIME || self.boss.is_some() {
             return;
         }
+        self.spawn_void_prism(self.screen_size.length() * 0.48, VOID_PRISM_HP);
+    }
+
+    fn spawn_void_prism(&mut self, distance: f32, hp: f32) {
         self.void_prism_spawned = true;
         let angle = self.rng.angle();
         let dir = Vec2::new(angle.cos(), angle.sin());
         let mut pos = self.player.pos;
-        move_on_globe(&mut pos, dir * self.screen_size.length() * 0.48);
-        let mut b = make_boss_shell(BossKind::VoidPrism, pos, VOID_PRISM_RADIUS, VOID_PRISM_HP, 0.0, 0.0);
+        move_on_globe(&mut pos, dir * distance);
+        let mut b = make_boss_shell(BossKind::VoidPrism, pos, VOID_PRISM_RADIUS, hp, 0.0, 0.0);
         b.fire_timer = VOID_PRISM_SHOCKWAVE_INTERVAL_P1;
         self.boss = Some(b);
         self.projectiles.clear();
@@ -868,7 +904,7 @@ impl Game {
         }
     }
 
-    fn finish_boss_death(&mut self) {
+    pub(super) fn finish_boss_death(&mut self) {
         let Some(boss) = self.boss.take() else {
             return;
         };
@@ -880,7 +916,7 @@ impl Game {
         self.hit_stop_pulse = self.hit_stop_pulse.max(0.85);
         self.push_popup(boss.pos, boss.max_hp.min(99999.0), POPUP_BREAK);
 
-        if boss.kind == BossKind::VoidPrism && !self.dead && !self.endless_mode {
+        if boss.kind == BossKind::VoidPrism && !self.dead && !self.endless_mode && !self.is_rush() {
             self.void_victory = true;
             self.dead = true;
             self.score = self.compute_score() + 1000;
@@ -903,7 +939,11 @@ impl Game {
             });
         }
 
-        let reward_gem_count = BOSS_REWARD_GEM_BASE_COUNT * BOSS_REWARD_MULTIPLIER;
+        let reward_gem_count = if self.is_rush() {
+            BOSS_REWARD_GEM_BASE_COUNT
+        } else {
+            BOSS_REWARD_GEM_BASE_COUNT * BOSS_REWARD_MULTIPLIER
+        };
         for i in 0..reward_gem_count {
             let angle = i as f32 * std::f32::consts::TAU / reward_gem_count as f32;
             let ring = i / BOSS_REWARD_GEM_BASE_COUNT;

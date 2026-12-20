@@ -3,6 +3,9 @@
 
 use super::*;
 
+// Keep the target, not just its center, inside the aimable area.
+const GHOST_MARGIN: f32 = 38.0;
+
 impl Game {
     pub(super) fn update_aim_trainer(&mut self, dt: f32, raw_dt: f32, deadeye_was_active: bool) {
         let clicked = self.aim_clicked;
@@ -108,6 +111,7 @@ impl Game {
         // 2. Update active Ghost Sniper Phantoms (lock-on warning + hostile firing if ignored!).
         let frost_time_scale = if frost_lvl > 0.0 { 0.78 } else { 1.0 };
         let frost_strafe_scale = (1.0 - frost_lvl * 0.06).max(0.58);
+        let max_orbit = (self.screen_size.min_element() * 0.5 - GHOST_MARGIN).max(1.0);
         let mut fired_ghosts: Vec<(Vec2, AimDrillKind, bool)> = Vec::new();
         for t in &mut self.aim_targets {
             t.life += dt * frost_time_scale;
@@ -121,7 +125,8 @@ impl Game {
                     t.strafe_sign = -t.strafe_sign;
                 }
                 t.orbit_angle += angular_speed * dt;
-                let r_mod = t.orbit_radius + (t.strafe_phase * 1.4).cos() * (22.0 + tier * 3.2);
+                let r_mod = (t.orbit_radius + (t.strafe_phase * 1.4).cos() * (22.0 + tier * 3.2))
+                    .min(max_orbit);
                 let offset = Vec2::new(t.orbit_angle.cos(), t.orbit_angle.sin()) * r_mod;
                 t.pos = self.player_frame.endpoint(offset);
             }
@@ -141,7 +146,7 @@ impl Game {
             self.aim_last_hit_pos = None;
             self.active_ghost_id = -1;
             self.active_ghost_golden = false;
-            self.aim_drill_cooldown = 2.0;
+            self.aim_drill_cooldown = if self.is_rush() { 8.0 } else { 2.0 };
             self.aim_combo = 0;
             self.aim_tier_progress -= 1;
             if self.aim_tier_progress <= -2 && self.aim_tier > 1 {
@@ -410,7 +415,7 @@ impl Game {
     }
 
     /// Fuels the active Resonance Surge Power-Up immediately as the player engages aim targets.
-    fn add_surge_energy(&mut self, base_amount: f32, hold_sec: f32) {
+    pub(super) fn add_surge_energy(&mut self, base_amount: f32, hold_sec: f32) {
         let prev_tier = self.surge_tier();
         let luck_bonus = 1.0 + self.inventory.level(ShardKind::Luck) as f32 * 0.05;
         let core_bonus = if self.prism_core == PrismCore::ResonanceConduit {
@@ -847,9 +852,12 @@ impl Game {
         false
     }
 
-    fn pick_aim_viewport_pos(&mut self, avoid: Option<Vec2>, min_jump: f32) -> Vec2 {
-        let max_x = (self.screen_size.x * 0.36).clamp(160.0, 380.0);
-        let max_y = (self.screen_size.y * 0.32).clamp(110.0, 230.0);
+    fn pick_aim_viewport_pos(&mut self, avoid: Option<Vec2>, min_jump: f32, spacing: f32) -> Vec2 {
+        // Micro duels spawn three satellites around this point. Reserve room
+        // for the entire cluster, including on narrow landscape screens.
+        let safe = (self.screen_size * 0.5 - Vec2::splat(GHOST_MARGIN + spacing)).max(Vec2::ONE);
+        let max_x = (self.screen_size.x * 0.36).clamp(160.0, 380.0).min(safe.x);
+        let max_y = (self.screen_size.y * 0.32).clamp(110.0, 230.0).min(safe.y);
         for _ in 0..14 {
             let ox = self.rng.range(-max_x, max_x);
             let oy = self.rng.range(-max_y, max_y);
@@ -866,8 +874,8 @@ impl Game {
             return world;
         }
         let a = self.rng.angle();
-        self.player_frame
-            .endpoint(Vec2::new(a.cos(), a.sin()) * 175.0)
+        let fallback = Vec2::new(a.cos(), a.sin()) * 175.0;
+        self.player_frame.endpoint(fallback.clamp(-safe, safe))
     }
 
     fn spawn_next_aim_drill(&mut self) {
@@ -907,7 +915,10 @@ impl Game {
             }
             AimDrillKind::Track => {
                 let angle = self.rng.angle();
-                let orbit_radius = (155.0 + tier * 6.0).min(self.screen_size.y * 0.30).max(115.0);
+                let orbit_radius = (155.0 + tier * 6.0)
+                    .min(self.screen_size.y * 0.30)
+                    .max(115.0)
+                    .min((self.screen_size.min_element() * 0.5 - GHOST_MARGIN).max(1.0));
                 let pos = self
                     .player_frame
                     .endpoint(Vec2::new(angle.cos(), angle.sin()) * orbit_radius);
@@ -930,9 +941,9 @@ impl Game {
                 });
             }
             AimDrillKind::Micro => {
-                let center = self.pick_aim_viewport_pos(None, 0.0);
                 let radius = (20.5 - tier * 0.70).max(13.0);
                 let spacing = (56.0 - tier * 1.8).max(36.0);
+                let center = self.pick_aim_viewport_pos(None, 0.0, spacing);
                 let base_ang = self.rng.angle();
                 let max_life = (5.2 - tier * 0.20).max(2.8);
                 for i in 0..3u32 {
@@ -971,7 +982,7 @@ impl Game {
     ) {
         let tier = self.aim_tier.clamp(1, 10) as f32;
         let min_jump = (135.0 + tier * 14.0).min(265.0);
-        let pos = self.pick_aim_viewport_pos(Some(prev_pos), min_jump);
+        let pos = self.pick_aim_viewport_pos(Some(prev_pos), min_jump, 0.0);
         self.aim_targets.push(AimTarget {
             pos,
             radius: (25.5 - tier * 1.05).max(15.0),

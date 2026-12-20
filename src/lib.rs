@@ -22,6 +22,7 @@ pub fn start() {
 /// - `4.0` = hollow optical wave ring with chromatic rim (pulses, barrier, shockwaves, telegraphs)
 /// - `5.0` = faceted spinning prismatic hero core (player prism)
 /// - `6.0` = radiant crystalline starburst / octagon (elites, orbiters, pulsars, bosses)
+/// - `7.0` = pilot core, shaded according to the selected archetype
 #[repr(C)]
 #[derive(Copy, Clone, Default)]
 pub struct CircleInstance {
@@ -118,6 +119,43 @@ impl Game {
 
     pub fn prism_core(&self) -> u8 {
         self.inner.prism_core()
+    }
+
+    /// Opt into a three-minute Rift Rush before the first simulation tick.
+    pub fn enable_rush(&mut self) {
+        self.inner.enable_rush();
+    }
+
+    pub fn is_rush(&self) -> bool {
+        self.inner.is_rush()
+    }
+
+    /// Number of completed three-rift routes.
+    pub fn rush_links(&self) -> u32 {
+        self.inner.rush_links()
+    }
+
+    /// Next target (0..2) or -1 between routes.
+    pub fn rift_step(&self) -> i32 {
+        self.inner.rift_step()
+    }
+
+    pub fn rift_time_left(&self) -> f32 {
+        self.inner.rift_time_left()
+    }
+
+    /// Absolute CSS pixels before shake, measured from the left of the viewport.
+    pub fn rift_x(&self, index: u8) -> f32 {
+        self.inner.rift_screen_pos(index).x
+    }
+
+    /// Absolute CSS pixels before shake, measured from the top of the viewport.
+    pub fn rift_y(&self, index: u8) -> f32 {
+        self.inner.rift_screen_pos(index).y
+    }
+
+    pub fn rift_radius(&self) -> f32 {
+        self.inner.rift_radius()
     }
 
     pub fn clear_ghost_profiles(&mut self) {

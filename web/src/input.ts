@@ -2,7 +2,9 @@
 //   - Keyboard (WASD/Arrows move, Space/Shift dash)
 //   - Mouse FPS Aim-Trainer Layer (cursor aims focal reticle, LMB snap-flick / hold-track, RMB dash)
 //   - Twin-Stick Gamepad (Left stick/D-pad move, Right stick aims reticle, RT/RB fire/track, A/LT dash, Start pause)
-//   - Touch (drag virtual analog stick + double-tap dash)
+//   - Touch (floating stick, direct aim, dash and Dead-Eye)
+
+import { TouchControls } from './touch.js';
 
 export type ModalGamepadAction = 'prev' | 'next' | 'confirm' | 'reroll' | 'skip' | null;
 
@@ -18,13 +20,11 @@ export interface AimInputState {
 
 export class Input {
   private keys = new Set<string>();
-  private touchId: number | null = null;
-  private touchOrigin: [number, number] = [0, 0];
-  private touchVec: [number, number] = [0, 0];
+  private readonly touch: TouchControls;
+  private playing = false;
   private dashPending = false;
   private overdrivePending = false;
   private pausePending = false;
-  private lastTapTime = 0;
 
   // Mouse & Right-Stick Aim Reticle state (viewport-center relative).
   private aimX = 0;
@@ -49,13 +49,24 @@ export class Input {
   private prevPadSkip = false;
   private modalActionQueue: ModalGamepadAction[] = [];
 
-  private readonly touchRadius = 56;
-  private readonly doubleTapMs = 300;
-
   constructor(target: HTMLElement) {
+    this.touch = new TouchControls(target, {
+      dash: () => { this.dashPending = true; },
+      overdrive: () => { this.overdrivePending = true; },
+      aim: (x, y, fire) => {
+        this.aimX = x - window.innerWidth * 0.5;
+        this.aimY = y - window.innerHeight * 0.5;
+        this.aimUsingMouse = false;
+        if (fire) this.aimClickPending = true;
+      },
+    });
+
     window.addEventListener('keydown', (e) => {
       const targetEl = e.target as HTMLElement | null;
-      if (targetEl && (targetEl.tagName === 'INPUT' || targetEl.tagName === 'TEXTAREA')) return;
+      if (targetEl?.matches('input, textarea, select, [contenteditable]')) return;
+      if (targetEl?.closest('button') && (e.code === 'Space' || e.code === 'Enter')) return;
+      this.touch.setDevice(false);
+      if (!this.playing) return;
       this.keys.add(e.code);
       if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
         this.dashPending = true;
@@ -78,102 +89,56 @@ export class Input {
       this.keys.delete(e.code);
     });
 
-    window.addEventListener('blur', () => {
-      this.keys.clear();
-      this.touchId = null;
-      this.touchVec = [0, 0];
-      this.dashPending = false;
-      this.mouseDown = false;
-      this.aimClickPending = false;
+    window.addEventListener('blur', () => this.clearKeys());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.clearKeys();
     });
 
-    // Mouse FPS aiming & firing on canvas.
-    window.addEventListener('mousemove', (e) => {
+    // Pointer events avoid synthetic mouse events after a tap. Chording the
+    // second mouse button while tracking sends pointermove, not pointerdown.
+    const mouse = (e: PointerEvent): void => {
+      if (e.pointerType === 'touch') return;
+      this.touch.setDevice(false);
       this.aimX = e.clientX - window.innerWidth * 0.5;
       this.aimY = e.clientY - window.innerHeight * 0.5;
       this.aimActive = true;
       this.aimUsingMouse = true;
-    });
-
-    target.addEventListener('mousedown', (e) => {
-      this.aimX = e.clientX - window.innerWidth * 0.5;
-      this.aimY = e.clientY - window.innerHeight * 0.5;
-      this.aimActive = true;
-      this.aimUsingMouse = true;
-      if (e.button === 0) {
+      if (!(e.buttons & 1)) this.mouseDown = false;
+      if (!this.playing || e.target !== target) return;
+      if (e.button === 0 && (e.buttons & 1)) {
         this.mouseDown = true;
         this.aimClickPending = true;
-      } else if (e.button === 2) {
+      } else if (e.button === 2 && (e.buttons & 2)) {
         // RMB activates Prismatic Dead-Eye Overdrive when 100% charged, else triggers Phase Dash!
         this.overdrivePending = true;
       }
-    });
-
-    window.addEventListener('mouseup', (e) => {
-      if (e.button === 0) {
-        this.mouseDown = false;
-      }
+    };
+    window.addEventListener('pointermove', mouse);
+    target.addEventListener('pointerdown', mouse);
+    window.addEventListener('pointerup', mouse);
+    window.addEventListener('pointercancel', (e) => {
+      if (e.pointerType !== 'touch') this.mouseDown = false;
     });
 
     target.addEventListener('contextmenu', (e) => {
       e.preventDefault();
     });
+  }
 
-    // Touch drag virtual stick + double-tap dash.
-    target.addEventListener(
-      'touchstart',
-      (e) => {
-        e.preventDefault();
-        const now = performance.now();
-        if (now - this.lastTapTime < this.doubleTapMs) {
-          this.dashPending = true;
-          this.lastTapTime = 0;
-        } else {
-          this.lastTapTime = now;
-        }
-        if (this.touchId !== null) return;
-        const t = e.changedTouches[0];
-        if (!t) return;
-        this.touchId = t.identifier;
-        this.touchOrigin = [t.clientX, t.clientY];
-        this.touchVec = [0, 0];
-      },
-      { passive: false },
-    );
+  public setPlaying(playing: boolean): void {
+    if (this.playing === playing) return;
+    this.playing = playing;
+    if (!playing) this.clearKeys();
+    this.touch.setPlaying(playing);
+  }
 
-    target.addEventListener(
-      'touchmove',
-      (e) => {
-        e.preventDefault();
-        for (let i = 0; i < e.changedTouches.length; i++) {
-          const t = e.changedTouches[i];
-          if (t && t.identifier === this.touchId) {
-            const dx = t.clientX - this.touchOrigin[0];
-            const dy = t.clientY - this.touchOrigin[1];
-            const len = Math.hypot(dx, dy);
-            if (len < 6) {
-              this.touchVec = [0, 0];
-            } else {
-              const scale = Math.min(len, this.touchRadius) / this.touchRadius;
-              this.touchVec = [(dx / len) * scale, (dy / len) * scale];
-            }
-          }
-        }
-      },
-      { passive: false },
-    );
+  public usingTouch(): boolean {
+    return this.touch.active;
+  }
 
-    const endTouch = (e: TouchEvent): void => {
-      for (let i = 0; i < e.changedTouches.length; i++) {
-        const t = e.changedTouches[i];
-        if (t && t.identifier === this.touchId) {
-          this.touchId = null;
-          this.touchVec = [0, 0];
-        }
-      }
-    };
-    target.addEventListener('touchend', endTouch, { passive: true });
-    target.addEventListener('touchcancel', endTouch, { passive: true });
+  public updateTouch(dashCooldown: number, charge: number, deadeye: boolean,
+                     targets: Float32Array, camX: number, camY: number, arenaRadius: number): void {
+    this.touch.update(dashCooldown, charge, deadeye, targets, camX, camY, arenaRadius);
   }
 
   /** Poll connected standard gamepads once per animation frame (supports Twin-Stick aiming!). */
@@ -245,6 +210,9 @@ export class Input {
     const btnLT = (pad.buttons[6]?.value ?? 0) > 0.45;
     const btnRT = (pad.buttons[7]?.value ?? 0) > 0.45;
     const btnStart = Boolean(pad.buttons[9]?.pressed);
+    if (ax || ay || rMag > STICK_DEADZONE || btnA || btnB || btnLB || btnRB || btnLT || btnRT || btnStart) {
+      this.touch.setDevice(false);
+    }
 
     if (btnStart && !this.prevPadPause) {
       this.pausePending = true;
@@ -301,7 +269,7 @@ export class Input {
   }
 
   public isMouseAiming(): boolean {
-    return this.aimActive && this.aimUsingMouse;
+    return !this.touch.active && this.aimActive && this.aimUsingMouse;
   }
 
   public consumeAim(): AimInputState {
@@ -310,9 +278,9 @@ export class Input {
     return {
       offsetX: this.aimX,
       offsetY: this.aimY,
-      active: this.aimActive,
+      active: this.touch.active ? this.touch.aiming || clicked : this.aimActive,
       clicked,
-      held: this.mouseDown || this.padFireHeld,
+      held: this.touch.aiming || this.mouseDown || this.padFireHeld,
     };
   }
 
@@ -344,8 +312,8 @@ export class Input {
 
   public clearKeys(): void {
     this.keys.clear();
-    this.touchId = null;
-    this.touchVec = [0, 0];
+    this.touch.reset();
+    this.padFireHeld = false;
     this.dashPending = false;
     this.overdrivePending = false;
     this.pausePending = false;
@@ -355,9 +323,7 @@ export class Input {
   }
 
   public direction(): [number, number] {
-    if (this.touchId !== null) {
-      return this.touchVec;
-    }
+    if (this.touch.vector) return this.touch.vector;
     let x = 0;
     let y = 0;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) x -= 1;

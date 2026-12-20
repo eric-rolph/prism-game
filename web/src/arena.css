@@ -1,0 +1,143 @@
+/* Prioritize threats, movement and current build in the arena. */
+#hud, #sys-bar, #levelup, #death-screen, #pause-menu, .prism-btn, .sys-action, .shard-card {
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
+}
+#hud { font-weight: 600; }
+#status { opacity: .45; }
+#sys-bar { font-size: 10px; letter-spacing: 1px; font-weight: 600; }
+#dash-hint, #synergies-label { display: none; }
+#sys-bar-right { flex: 0 0 auto; }
+#sys-bar-left { max-width: 35vw; }
+.sys-action { height: 26px; font-size: 10px; font-weight: 600; letter-spacing: 1px; }
+#vitals, #stats { top: 44px; }
+.vitals-label, #kills, #xp-label, #rank-label, #wave-label { color: #dce8ff; font-size: 11px; letter-spacing: 1.35px; }
+#timer-wrap { top: 17px; }
+#timer { font-weight: 600; letter-spacing: 1px; font-size: 35px; }
+#rank { font-weight: 600; letter-spacing: 0; }
+#boss-hud { top: 80px; width: min(370px,40vw); }
+#boss-name { letter-spacing: 2px; font-size: 11px; }
+#hud.rush #wave-label { color: #72ffda; letter-spacing: 3px; }
+#hp-bar, #dash-bar, #xp-wrap { background: #c3dcff26; }
+#vitals { width: 218px; gap: 9px; }
+#aim-hud.shown { width: 100%; margin-top: 3px; padding: 7px 9px; gap: 6px; }
+#aim-hud:not(.ghost-alert):not(.deadeye-ready) { border-left-color: #8eace860; background: linear-gradient(90deg, #4568a323, transparent); }
+#aim-hud #surge-wrap:not([class^=tier-]) { display: none; }
+#aim-hud-top, #aim-hud-sub, #overdrive-label, #surge-header { font-size: 10px; letter-spacing: .6px; font-weight: 700; }
+#aim-hud #surge-wrap { margin: 0; padding: 0; border: 0; background: none; }
+#aim-hud #overdrive-wrap { margin: 0; }
+.synergy-tag { font-size: 10px; }
+#rift-guide {
+  position: absolute; bottom: 54px; left: 50%; transform: translateX(-50%);
+  color: #acffed; letter-spacing: .35px; font-size: clamp(14px, 1.1vw, 19px);
+  padding: .45em 1.45em; white-space: nowrap; text-align: center;
+  text-shadow: 0 1px 5px black; background: linear-gradient(90deg,transparent, #051229bf 18% 82%, transparent);
+}
+#rift-guide.urgent { color: #ffbc77; }
+#shards-tray { max-width: 19vw; }
+#levelup, #death-screen, #pause-menu { justify-content: safe center; }
+#levelup > *, #pause-menu > * { flex-shrink: 0; }
+#levelup-title { font-size: 12px; letter-spacing: 2px; }
+#levelup-rank, #death-title, #pause-title { letter-spacing: .05em; font-weight: 700; }
+#levelup-cards { width: min(920px,100%); flex-wrap: nowrap; gap: clamp(8px,1.4vw,18px); }
+#levelup .shard-card { width: 32%; flex: 1; max-width: 300px; }
+.shard-name { font-size: 20px; letter-spacing: 1px; }
+.shard-desc { font-size: 15px; color: #eff6ff; line-height: 1.35; }
+.shard-rarity, .shard-level-txt, .shard-hotkey-badge, .shard-banish-btn { font-size: 11px; letter-spacing: .8px; }
+.shard-mouse-tag, .shard-syn-callout { font-size: 12px; line-height: 1.4; letter-spacing: .25px; }
+.shard-banish-btn { padding: 7px 12px; }
+#pause-build, #pause-now-playing, #death-stats, .dossier-label, .best-run-panel, .recap-section-title, .spectrum-bar-row { font-size: 12px; letter-spacing: .4px; line-height: 1.45; }
+#pause-build, .dossier-label, .best-run-panel { color: #a8bcdf; }
+.prism-btn.ghost, .prism-btn { min-height: 40px; letter-spacing: 1.3px; font-size: 12px; font-weight: 700; }
+#death-home { margin-right: auto; }
+#death-screen { align-items: safe center; }
+#death-panel { max-width: 100%; }
+@media (max-width: 800px), (max-height: 550px) {
+  #sys-bar { justify-content: flex-end; height: 43px; padding-inline: 8px; }
+  #sys-bar-left, #sys-music-btn, #sys-mute-btn, #status, #synergies-section, #shards-tray, #aim-hud-sub, #aim-hud-top, #rank-label { display: none; }
+  #sys-pause-btn { font-size: 0; width: 38px; height: 36px; border-radius: 5px; clip-path: none; }
+  #sys-pause-btn::before { content: ''; display: inline-block; width: 11px; height: 14px; border-inline: 4px solid white; }
+  #vitals { width: min(32vw,166px); top: 12px; left: 10px; gap: 5px; }
+  #stats { right: 10px; top: 47px; min-width: auto; max-width: 32vw; }
+  #rank { font-size: 15px; line-height: 1; }
+  #rank::before { content: 'Rank '; }
+  #kills, #wave-label, .vitals-label, #xp-label, #combo-val { font-size: 10px; letter-spacing: .3px; }
+  #hud.rush #wave-label { letter-spacing: 1px; }
+  #timer-wrap { top: 12px; }
+  #timer { font-size: 23px; }
+  #endless-badge.shown { font-size: 8px; letter-spacing: 0; }
+  #boss-hud { top: 93px; width: min(60vw,300px); }
+  #boss-name { letter-spacing: .8px; font-size: 10px; }
+  #boss-bar { height: 5px; }
+  #aim-hud.shown { padding: 0; gap: 2px; border: 0; }
+  #aim-hud #surge-wrap, #aim-hud #overdrive-wrap { padding: 0; margin: 0; }
+  #surge-header, #overdrive-label { font-size: 9px; letter-spacing: 0; }
+  #surge-header, #overdrive-label { margin-bottom: 1px; }
+  #xp-outer { bottom: 8px; width: 80vw; }
+  #rift-guide { font-size: clamp(11px,3.15vw,14px); letter-spacing: 0; bottom: 30px; padding: 2px 0; width: 100%; }
+  #levelup, #pause-menu { gap: 10px; padding: 12px; }
+  #levelup-title { font-size: 10px; letter-spacing: .8px; }
+  #levelup-rank { font-size: 24px; }
+  #levelup-footer, #pause-buttons { gap: 7px; }
+  .prism-btn.ghost, .prism-btn { letter-spacing: .4px; font-size: 11px; padding: 10px 14px; }
+  #levelup .shard-card { padding: 12px; min-height: 0; gap: 7px; }
+  .shard-name { font-size: 16px; }
+  .shard-desc { font-size: 13px; }
+  .shard-mouse-tag, .shard-syn-callout { font-size: 11px; }
+  #pause-build { padding: 14px; }
+  #death-panel { padding: 20px 14px; }
+  #death-title, #death-score { font-size: 30px; letter-spacing: 1px; }
+  #death-stats { gap: 12px; }
+  #death-actions { gap: 8px; }
+  #death-screen { padding: 12px; }
+}
+@media (max-width: 650px) {
+  #levelup-cards { flex-direction: column; align-items: center; }
+  #levelup .shard-card {
+    display: grid; grid-template-columns: 46px 1fr; gap: 4px 10px; align-items: center;
+    width: 100%; max-width: 455px; flex: none; transform: none !important;
+  }
+  .shard-top-row { grid-column: 1; grid-row: 1 / 4; flex-direction: column; gap: 4px; }
+  .shard-emblem { width: 42px; height: 42px; }
+  .shard-rarity { font-size: 8px; }
+  .shard-hotkey-badge, .shard-mouse-tag { display: none; }
+  .shard-name, .shard-diamonds, .shard-syn-callout, .shard-desc { grid-column: 2; }
+  .shard-name { padding-right: 76px; }
+  .shard-card-foot { position: absolute; top: 8px; right: 10px; }
+  .shard-banish-btn { font-size: 9px; padding: 6px 7px; }
+  #levelup-footer .prism-btn { font-size: 10px; padding: 8px 10px; }
+  #pause-buttons { display: grid; grid-template-columns: repeat(2, 1fr); }
+  #btn-resume { grid-column: 1 / 3; }
+  #death-home, #death-restart { flex: 1; }
+  #death-restart { order: -1; }
+  #btn-copy-telemetry { width: 100%; }
+  #levelup-title { text-align: center; }
+}
+@media (max-height: 550px) and (orientation: landscape) {
+  #levelup-header { flex-direction: row; }
+  #levelup .shard-card { min-height: 0; padding: 11px; gap: 5px; }
+  .shard-emblem { width: 34px; height: 34px; }
+  .shard-card .shard-svg { width: 30px; height: 30px; }
+  .shard-mouse-tag { display: none; }
+  #boss-hud { top: 55px; width: 36vw; }
+  #levelup, #pause-menu { gap: 7px; }
+}
+.pause-perks { display: flex; flex-wrap: wrap; gap: .5em 1em; margin-top: 12px; font-size: 11px; }
+.routes { display: flex; gap: 5px; margin-top: 4px; }
+.routes i { display: block; width: 5px; height: 5px; transform: rotate(45deg); background: #90b1e04a; }
+.routes i:nth-child(5n + 6) { margin-left: 5px; }
+.routes i.active { box-shadow: 0 0 0 1px #89ffe2; }
+.routes i.linked { background: #78ffdf; box-shadow: 0 0 6px #57ffb58c; }
+.routes i.missed { background: #f0728b; }
+.routes.summary { gap: clamp(5px, .7vw, 10px); margin: 14px 5px; }
+.routes.summary i { width: 10px; height: 10px; }
+#hud:not(.rush) #route-progress { display: none; }
+#hud.rush #boss-hud { top: 92px; }
+@media (max-width: 800px), (max-height: 550px) {
+  .routes:not(.summary) { gap: 3px; }
+  .routes:not(.summary) i { width: 3px; height: 3px; }
+  .routes:not(.summary) i:nth-child(5n + 6) { margin-left: 2px; }
+}
+@media (max-height: 550px) and (orientation: landscape) {
+  #hud.rush #boss-hud { top: 66px; }
+}

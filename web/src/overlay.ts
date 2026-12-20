@@ -11,6 +11,7 @@ import { GhostSniperProfile } from './ghosts.js';
 const POPUP_STRIDE_FLOATS = 4;
 const AIM_TARGET_STRIDE_FLOATS = 10;
 const MAX_ACTIVE_POPUPS = 68;
+const DISPLAY_FACE = '"Space Grotesk", "Segoe UI", sans-serif';
 
 interface FloatingNumber {
   wx: number;
@@ -31,6 +32,7 @@ interface FloatingBanner {
 }
 
 export interface AimOverlayState {
+  rifts?: import('./rifts.js').RiftOverlay;
   active: boolean;
   offsetX: number;
   offsetY: number;
@@ -63,6 +65,7 @@ export class OverlayRenderer {
   private banners: FloatingBanner[] = [];
   private viewW = 1;
   private viewH = 1;
+  private compact = false;
   private dpr = 1;
   private enabled = true;
   private hitMarkerTimer = 0;
@@ -78,6 +81,8 @@ export class OverlayRenderer {
   public resize(viewW: number, viewH: number, dpr: number): void {
     this.viewW = Math.max(1, viewW);
     this.viewH = Math.max(1, viewH);
+    this.compact = viewW < 860 || viewH < 560 || window.matchMedia('(pointer: coarse)').matches;
+    if (this.compact && this.banners.length > 1) this.banners = this.banners.slice(-1);
     this.dpr = dpr;
     this.canvas.width = Math.max(1, Math.floor(this.viewW * dpr));
     this.canvas.height = Math.max(1, Math.floor(this.viewH * dpr));
@@ -115,7 +120,7 @@ export class OverlayRenderer {
       age: 0,
       maxAge: 2.25,
     });
-    if (this.banners.length > 3) this.banners.shift();
+    if (this.banners.length > (this.compact ? 1 : 2)) this.banners.shift();
   }
 
   public ingestPopups(view: Float32Array, count: number): void {
@@ -182,6 +187,48 @@ export class OverlayRenderer {
     ];
   }
 
+  private get noticeY(): number {
+    return Math.min(this.viewH * 0.4, Math.max(this.compact ? 136 : 156, this.viewH * 0.17));
+  }
+
+  /** Keep centered text inside the viewport, including near the globe's edges. */
+  private label(text: string, x: number, y: number, maxWidth = this.viewW - 20): void {
+    const ctx = this.ctx;
+    const limit = Math.max(1, maxWidth);
+    const margin = Math.min(limit, ctx.measureText(text).width) / 2 + 10;
+    const cx = Math.min(this.viewW - margin, Math.max(margin, x));
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.strokeStyle = 'rgba(2, 6, 21, .9)';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 3;
+    ctx.strokeText(text, cx, y, limit);
+    ctx.fillText(text, cx, y, limit);
+  }
+
+  private targetLabel(
+    x: number, top: number, bottom: number,
+    text: string, color: string, action = '', accent = '#fff',
+  ): void {
+    const ctx = this.ctx;
+    const height = action ? 26 : 12;
+    // Flip the label below a high target, leaving the timer and notices clear.
+    const header = this.banners.length ? this.noticeY + (this.compact ? 24 : 48) : this.noticeY - 16;
+    const above = top - height - 8 > header || bottom + height + 8 > this.viewH - 80;
+    const y = Math.max(10, Math.min(this.viewH - height, above ? top - height : bottom + 13));
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.shadowBlur = 0;
+    ctx.font = `700 ${this.compact ? 10 : 11}px ${DISPLAY_FACE}`;
+    ctx.fillStyle = color;
+    this.label(text, x, y);
+    if (action) {
+      ctx.fillStyle = accent;
+      this.label(action, x, y + 13);
+    }
+    ctx.restore();
+  }
+
   private drawEdgeBeacon(
     rx: number,
     ry: number,
@@ -194,10 +241,10 @@ export class OverlayRenderer {
     const ang = Math.atan2(ry, rx);
     const cx = this.viewW * 0.5;
     const cy = this.viewH * 0.5;
-    const hw = cx - 54;
-    const hh = cy - 68;
+    const hw = cx - 30;
     const cos = Math.cos(ang);
     const sin = Math.sin(ang);
+    const hh = Math.max(18, cy - (sin < 0 ? this.noticeY : 110));
     const tx = Math.abs(cos) > 1e-4 ? hw / Math.abs(cos) : 1e9;
     const ty = Math.abs(sin) > 1e-4 ? hh / Math.abs(sin) : 1e9;
     const edgeDist = Math.min(tx, ty);
@@ -223,12 +270,9 @@ export class OverlayRenderer {
 
     ctx.save();
     ctx.globalAlpha = pulse;
-    ctx.font = '600 9px "Cascadia Mono", Consolas, ui-monospace, monospace';
-    ctx.textAlign = 'center';
+    ctx.font = `700 10px ${DISPLAY_FACE}`;
     ctx.fillStyle = color;
-    ctx.shadowColor = 'rgba(0,0,0,0.95)';
-    ctx.shadowBlur = 4;
-    ctx.fillText(`${label} · ${Math.round(dist)}M`, ex, ey + 20);
+    this.label(`${label} · ${Math.round(dist)}m`, ex, ey + (sin > 0 ? -19 : 19));
     ctx.restore();
   }
 
@@ -249,6 +293,7 @@ export class OverlayRenderer {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.viewW, this.viewH);
 
+    aim.rifts?.draw(ctx, this.viewW, this.viewH);
     this.hitMarkerTimer = Math.max(0, this.hitMarkerTimer - dt);
     this.missMarkerTimer = Math.max(0, this.missMarkerTimer - dt);
 
@@ -264,15 +309,11 @@ export class OverlayRenderer {
       ctx.fillRect(0, 0, this.viewW, this.viewH);
 
       ctx.save();
-      ctx.font = '700 12px "Cascadia Mono", Consolas, ui-monospace, monospace';
-      ctx.textAlign = 'center';
+      ctx.font = `700 ${this.compact ? 12 : 14}px ${DISPLAY_FACE}`;
       ctx.fillStyle = '#ffe580';
-      ctx.shadowColor = 'rgba(255, 190, 40, 0.9)';
-      ctx.shadowBlur = 14;
-      ctx.fillText(
-        `◈ PRISMATIC DEAD-EYE · SWEEP TARGETS (${aim.deadeyeLocks}/6 LOCKED) · ${(aim.deadeyeTimerPct * 3.2).toFixed(1)}S`,
-        this.viewW * 0.5,
-        this.viewH * 0.145,
+      this.label(
+        `Dead-eye   ·   Sweep to lock   ${aim.deadeyeLocks}/6   ·   ${(aim.deadeyeTimerPct * 3.2).toFixed(1)}s`,
+        this.viewW * 0.5, this.noticeY,
       );
       ctx.restore();
     }
@@ -298,10 +339,10 @@ export class OverlayRenderer {
         const lockImminent = (flags & 4) !== 0;
 
         const ghost = ghostId >= 0 ? aim.lookupGhost(ghostId) : null;
-        const tagPrefix = isGolden ? '★ ACE' : ghost?.isHuman ? '⚡ PLAYER' : '⚡ GHOST';
+        const tagPrefix = isGolden ? '★ Ace' : ghost?.isHuman ? 'Pilot' : 'Ghost';
         const ghostTag = ghost
-          ? `${tagPrefix} ${ghost.callsign} · RK ${ghost.peakRank}`
-          : `${tagPrefix} SNIPER`;
+          ? `${tagPrefix} ${ghost.callsign}${this.compact ? '' : ` · Rank ${ghost.peakRank}`}`
+          : `${tagPrefix} sniper`;
 
         const screen = this.projectToScreen(wx, wy, camX, camY, shakeX, shakeY, arenaRadius);
         const onScreen =
@@ -341,12 +382,10 @@ export class OverlayRenderer {
           ctx.arc(sx, sy, radius + 3, 0, Math.PI * 2);
           ctx.stroke();
 
-          ctx.font = '700 9px "Cascadia Mono", Consolas, ui-monospace, monospace';
-          ctx.textAlign = 'center';
-          ctx.fillStyle = '#fff3b8';
-          ctx.shadowColor = 'rgba(0,0,0,0.95)';
-          ctx.shadowBlur = 4;
-          ctx.fillText(lockImminent ? 'SNIPE TO STAGGER!' : 'CRIT NODE', sx, sy - radius - 8);
+          if (lockImminent || !this.compact || total === 1) {
+            this.targetLabel(sx, sy - radius - 3, sy + radius + 3,
+              lockImminent ? 'Snipe to stagger' : 'Weak point', '#fff3b8');
+          }
           ctx.restore();
           continue;
         }
@@ -377,17 +416,10 @@ export class OverlayRenderer {
           ctx.arc(sx, sy, radius + 7, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * lifeFrac);
           ctx.stroke();
 
-          ctx.font = '700 9.5px "Cascadia Mono", Consolas, ui-monospace, monospace';
-          ctx.textAlign = 'center';
-          ctx.fillStyle = lockImminent ? '#ff99bb' : isGolden ? '#fff2b0' : '#ffb8e8';
-          ctx.shadowColor = 'rgba(0,0,0,0.95)';
-          ctx.shadowBlur = 5;
-          ctx.fillText(ghostTag, sx, sy - radius - 22);
-          ctx.fillStyle = lockImminent ? '#ff3d7f' : '#ffffff';
-          ctx.fillText(
-            lockImminent ? `FIRE IMMINENT! [${step}/${total}]` : `COUNTER-SNIPE ${step}/${total}`,
-            sx,
-            sy - radius - 10,
+          this.targetLabel(
+            sx, sy - radius - 7, sy + radius + 7, ghostTag, isGolden ? '#fff2b0' : '#ffc2ee',
+            `${lockImminent ? 'Snipe now!' : 'Counter-snipe'}  ${step}/${total}`,
+            lockImminent ? '#ff789a' : '#fff',
           );
           ctx.restore();
         } else if (kind === 1) {
@@ -407,17 +439,10 @@ export class OverlayRenderer {
           ctx.arc(sx, sy, radius + 4, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * progress);
           ctx.stroke();
 
-          ctx.font = '700 9.5px "Cascadia Mono", Consolas, ui-monospace, monospace';
-          ctx.textAlign = 'center';
-          ctx.fillStyle = isGolden ? '#fff2b0' : '#ffc2ee';
-          ctx.shadowColor = 'rgba(0,0,0,0.95)';
-          ctx.shadowBlur = 5;
-          ctx.fillText(ghostTag, sx, sy - radius - 26);
-          ctx.fillStyle = aim.tracking ? '#a8ffdf' : lockImminent ? '#ff477e' : '#ffffff';
-          ctx.fillText(
-            aim.tracking ? `BREAKING LOCK ${Math.round(progress * 100)}%` : 'HOLD LMB TO COUNTER-TRACK',
-            sx,
-            sy - radius - 14,
+          this.targetLabel(
+            sx, sy - radius - 11, sy + radius + 11, ghostTag, isGolden ? '#fff2b0' : '#ffc2ee',
+            aim.tracking ? `Breaking lock  ${Math.round(progress * 100)}%` : 'Hold and follow',
+            aim.tracking ? '#a8ffdf' : lockImminent ? '#ff789a' : '#fff',
           );
           ctx.restore();
         } else {
@@ -447,14 +472,14 @@ export class OverlayRenderer {
           ctx.lineTo(b[0], b[1]);
         }
         ctx.stroke();
-        const anchor = microPts[0]!;
-        ctx.font = '700 9px "Cascadia Mono", Consolas, ui-monospace, monospace';
-        ctx.textAlign = 'center';
-        ctx.fillStyle = '#ffc2dd';
-        ctx.shadowColor = 'rgba(0,0,0,0.95)';
-        ctx.shadowBlur = 4;
-        ctx.fillText(`${microHeader} · CLONES ×${microPts.length}`, anchor[0], anchor[1] - 26);
         ctx.restore();
+      }
+      if (microPts.length) {
+        const x = microPts.reduce((acc, point) => acc + point[0], 0) / microPts.length;
+        const ys = microPts.map(point => point[1]);
+        const count = microPts.length;
+        this.targetLabel(x, Math.min(...ys) - 25, Math.max(...ys) + 25, microHeader, '#ffc2dd',
+          count === 1 ? 'Snipe the last clone' : `Snipe ${count} clones`);
       }
     }
 
@@ -473,19 +498,12 @@ export class OverlayRenderer {
         screen[1] <= this.viewH - margin;
 
       if (onScreen && screen) {
-        ctx.save();
-        ctx.font = '700 10px "Cascadia Mono", Consolas, ui-monospace, monospace';
-        ctx.textAlign = 'center';
-        ctx.fillStyle = aim.obeliskProgress > 0 ? '#7effd4' : '#ffe26a';
-        ctx.shadowColor = 'rgba(0,0,0,0.95)';
-        ctx.shadowBlur = 5;
         const pct = Math.round(aim.obeliskProgress * 100);
-        ctx.fillText(
-          pct > 0 ? `◈ CAPTURING OBELISK ${pct}%` : '◈ STAND INSIDE · RELIC CHEST',
-          screen[0],
-          screen[1] - 32,
+        this.targetLabel(
+          screen[0], screen[1] - 26, screen[1] + 26,
+          pct > 0 ? `Capturing obelisk  ${pct}%` : 'Stand inside for a relic',
+          pct > 0 ? '#7effd4' : '#ffe26a',
         );
-        ctx.restore();
       } else if (dist > 10) {
         this.drawEdgeBeacon(rx, ry, dist, '◈ PRISM OBELISK', '#ffe26a', 'rgba(255, 217, 94, 0.9)');
       }
@@ -665,11 +683,11 @@ export class OverlayRenderer {
       ctx.arc(cx, cy, aim.hovering ? 2.3 : 1.6, 0, Math.PI * 2);
       ctx.fill();
 
-      if (readyDeadeye && !aim.deadeyeActive) {
-        ctx.font = '700 8px "Cascadia Mono", Consolas, ui-monospace, monospace';
-        ctx.textAlign = 'center';
+      if (readyDeadeye && !aim.deadeyeActive && !this.compact) {
+        ctx.font = `700 10px ${DISPLAY_FACE}`;
         ctx.fillStyle = '#ffe580';
-        ctx.fillText('RMB DEAD-EYE', cx, cy + 31);
+        ctx.shadowBlur = 0;
+        this.label('Dead-eye ready', cx, cy > this.viewH - 45 ? cy - 32 : cy + 32);
       }
 
       // Crisp X hit-marker flash on precision snap!
@@ -699,27 +717,26 @@ export class OverlayRenderer {
         if (b.age >= b.maxAge) continue;
         this.banners[writeIdx++] = b;
 
+        // Dead-eye's live remaining time takes precedence over transient text.
+        if (aim.deadeyeActive) continue;
+        const newest = i === this.banners.length - 1;
         const t = b.age / b.maxAge;
-        const fadeIn = Math.min(1, t / 0.12);
+        const fadeIn = Math.min(1, t / 0.08);
         const fadeOut = t > 0.72 ? 1 - (t - 0.72) / 0.28 : 1;
-        const alpha = fadeIn * fadeOut;
-        const y = this.viewH * 0.22 + i * 42 - (1 - fadeIn) * 10;
+        const alpha = fadeIn * fadeOut * (newest ? 1 : 0.72);
+        const y = this.noticeY + (newest ? 0 : 37) - (1 - fadeIn) * 5;
+        const width = this.viewW - (this.compact ? 28 : 430);
 
         ctx.save();
         ctx.globalAlpha = Math.max(0, alpha);
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.font = '700 15px "Cascadia Mono", Consolas, ui-monospace, monospace';
+        ctx.font = `700 ${!newest ? 12 : this.compact ? 13 : 16}px ${DISPLAY_FACE}`;
         ctx.fillStyle = b.color;
-        ctx.shadowColor = b.color;
-        ctx.shadowBlur = 18;
-        ctx.fillText(b.text, this.viewW * 0.5, y);
+        this.label(b.text, this.viewW * 0.5, y, width);
 
-        if (b.subtext) {
-          ctx.font = '500 10px "Cascadia Mono", Consolas, ui-monospace, monospace';
-          ctx.fillStyle = 'rgba(226, 250, 255, 0.88)';
-          ctx.shadowBlur = 6;
-          ctx.fillText(b.subtext, this.viewW * 0.5, y + 18);
+        if (newest && b.subtext && this.viewH >= 440) {
+          ctx.font = `600 ${this.compact ? 10 : 11}px ${DISPLAY_FACE}`;
+          ctx.fillStyle = '#e2faff';
+          this.label(b.subtext, this.viewW * 0.5, y + 16, width);
         }
         ctx.restore();
       }
