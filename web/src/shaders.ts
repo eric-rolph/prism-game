@@ -25,7 +25,7 @@ uniform float u_arena_radius;
 out vec2  v_uv;
 out vec4  v_color;
 out float v_glow;
-out float v_shape;
+flat out float v_shape;
 out vec2  v_forward;
 out float v_radius;
 
@@ -50,7 +50,9 @@ void main() {
   float foreshorten = max(cos(theta), 0.14);
 
   // Rings need minimal extra padding; soft/glowing shapes get wider halo headroom.
-  float pad = (a_shape > 3.5 && a_shape < 4.5) ? 1.35 : 2.0;
+  float pad = int(a_shape) == 4 ? 1.35 : 2.0;
+  if (a_shape >= 8.0 && a_shape < 12.0) pad = 1.16;
+  if (a_shape == 0.0 && a_radius > 6.0) pad = 1.41;
   float scaledR = a_radius * pad * sqrt(foreshorten);
 
   vec2 world = proj + a_quad * scaledR;
@@ -63,6 +65,10 @@ void main() {
   v_glow   = a_glow;
   v_shape  = a_shape;
   v_forward = dist > 0.0001 ? -rel / dist : vec2(0.0, -1.0);
+  if ((a_shape < 8.0 || a_shape >= 12.0) && fract(a_shape) > 0.0) {
+    float a = (fract(a_shape) - 0.5) * 6.411414;
+    v_forward = vec2(cos(a), sin(a));
+  }
   v_radius = a_radius;
 }
 `;
@@ -73,12 +79,15 @@ precision highp float;
 in vec2  v_uv;
 in vec4  v_color;
 in float v_glow;
-in float v_shape;
+flat in float v_shape;
 in vec2  v_forward;
 in float v_radius;
 
 uniform float u_time;
 uniform int u_core;
+uniform sampler2D u_nebula;
+uniform float u_particle_gain;
+uniform float u_detail;
 
 out vec4 fragColor;
 
@@ -147,10 +156,187 @@ vec3 coreColor() {
   return vec3(1.0, 0.19, 0.45);
 }
 
+// Reuse the nebula's periodic turbulence at explicit mip levels. The combat
+// shader runs in divergent branches, where implicit derivatives are unsafe.
+vec3 field(vec2 p) {
+  return textureLod(u_nebula, p, 0.0).rgb;
+}
+
+// A narrow luminous edge with a hot filament and a wider colored penumbra.
+float filament(float x, float width) {
+  float f = abs(x) / width;
+  return exp(-f) + 0.095 * exp(-0.16 * f);
+}
+
+// The low bits of each fusion's shape carry simulation progress. Geometry,
+// charge and detonation all follow the same clock as their damage volumes.
+vec4 fusion(int id, vec2 p, float d, float t, float px) {
+  if (d > 1.16) discard;
+  vec3 color = vec3(0);
+  float mask = 0.0;
+  float a = atan(p.y, p.x + 1e-8);
+  float envelope = 1.0 - smoothstep(0.98, 1.16, d);
+  float energy = (0.56 + 0.22 * min(v_glow, 4.0)) * mix(0.46, 1.0, u_detail);
+
+  if (id == 8) {
+    // Thunderhead. Distort an angular array of leaders, then fork each
+    // channel after the initial strike and spread ice over the impact rim.
+    vec3 ice = field(0.25 + p * 0.39 + 0.07 * t);
+    float front = 0.18 + 0.80 * (1.0 - (1.0 - t) * (1.0 - t));
+    float gate = 1.0 - smoothstep(front, front + 0.1, d);
+    float path = a * 4.0 + 4.9 * ice.g + 0.82 * ice.b + d * 2.0;
+    float arc = abs(sin(path)) * max(d, 0.16);
+    float fork = abs(sin(path + ice.r * 3.0 * smoothstep(0.25, 0.65, d))) * max(d, 0.16);
+    float sparks = filament(arc, 2.35 * px) + 0.47 * filament(fork, 1.50 * px);
+    float frost = filament(d - front + 0.092 * (ice.r - 0.5), 1.3 * px);
+    float veins = 0.31 * ice.b * ice.b * (0.30 + ice.g) * gate;
+    float flash = 1.2 * exp(-d * d * (17.0 + 49.0 * t));
+    color = vec3(0.025, 0.30, 1.0) * (veins + 0.26 * gate * exp(-4.0 * d));
+    color += vec3(0.15, 0.89, 1.0) * (sparks * gate + frost * 0.92);
+    color += vec3(0.72, 0.96, 1.0) * (sparks * sparks * gate + flash);
+    envelope *= 1.0 - smoothstep(0.55, 1.0, t);
+  } else if (id == 9) {
+    // Razor Orbit. A complete turn every cycle keeps the three sickle edges
+    // and their graduated trails continuous across a progress wrap.
+    float turn = fract(a * 0.477465 - 3.0 * t);
+    float blade = d - (0.50 + 0.49 * turn);
+    float width = 0.13 * (1.0 - turn);
+    float steel = 1.0 - smoothstep(width, width + px, abs(blade));
+    float cut = filament(blade - width, 0.95 * px);
+    float glint = pow(turn, 4.0);
+    float trail = exp(-abs(blade - width) * 7.0) * glint;
+    float hub = filament(d - 0.33, 1.15 * px);
+    color = vec3(0.53, 0.14, 1.0) * (steel * (0.20 + 0.78 * turn) + trail * 0.56);
+    color += vec3(0.65, 0.49, 1.0) * (cut * (0.29 + glint) + hub);
+    color += vec3(1.2, 1.0, 1.26) * (cut * glint + exp(-56.0 * d * d));
+    color += vec3(0.39, 0.12, 0.72) * filament(d - 0.83, px) * (0.24 + 0.37 * turn);
+    color += vec3(0.65, 0.36, 1.0) * filament(blade + width, px) * (1.0 - turn);
+    mask = 0.43 * steel;
+  } else if (id == 10) {
+    // Sunfall. The shock front outruns a billowing, differentially rotating
+    // shell. Its hot edge cools to ember-red as the star collapses.
+    float front = 0.18 + 0.82 * (1.0 - pow(1.0 - t, 3.0));
+    float t2 = t * t;
+    vec2 swirl = rot2(t * 1.4 - d * 0.80) * p;
+    vec3 gas = field(0.52 + swirl * (0.70 - 0.43 * t));
+    float flare = (gas.y - 0.5) * 0.26 + gas.z * 0.058;
+    float shell = abs(d - front * (0.79 + flare));
+    float convection = exp(-shell * 10.5) * (gas.z + gas.x * gas.x * 1.8);
+    float shock = filament(d - front - 0.022 * gas.y, max(px, 0.0065));
+    float rays = 0.5 + 0.5 * cos(a * 28.0 + gas.y * 2.0 + sin(13.0 * a));
+    float corona = exp(-d * d * (6.5 + 24.0 * t2)) * (1.0 + pow(rays, 5.0));
+    float core = exp(-d * d * (32.0 + t * 62.0));
+    color = vec3(1.0, 0.065, 0.005) * (convection * 1.22 + corona * 0.64);
+    color += vec3(1.0, 0.46, 0.045) * (convection * convection + shock + corona);
+    color += vec3(1.20, 0.93, 0.46) * (1.7 * core + 0.62 * shock * shock);
+    envelope *= 1.0 - smoothstep(0.31, 1.0, t);
+  } else {
+    // Eventide. A tilted accretion disk curves over the far side of the
+    // shadow. The photon ring contracts just before the outward blast.
+    float implosion = smoothstep(0.53, 0.70, t);
+    float r = 0.115 + 0.058 * smoothstep(0.0, 0.52, t) - implosion * 0.123;
+    float burst = clamp((t - 0.70) / 0.30, 0.0, 1.0);
+    vec2 plane = rot2(-0.37 + 0.22 * t) * p;
+    float warp = 0.87 * r * exp(-plane.x * plane.x / (r * r * 2.0));
+    float bend = plane.y + warp * (1.0 - 1.38 * smoothstep(-0.13, 0.04, plane.y));
+    float radius = length(vec2(plane.x, 4.8 * bend));
+    float spiral = a + log(d + 0.026) * 3.8 + 6.28 * t;
+    vec3 disk = field(rot2(spiral - a) * p * 0.55 + 0.4);
+    float particles = disk.x * disk.x + disk.z * 0.42;
+    float inflow = pow(0.5 + 0.5 * cos(spiral * 4.0), 5.0) * particles;
+    float orbit = filament(d - r, 1.28 * px);
+    float band = filament(bend, 0.012 + px) * (1.0 - smoothstep(0.10, 0.80, radius));
+    float silhouette = 1.0 - smoothstep(r - 2.0 * px, r, d);
+    float shadow = max(1.0 - silhouette, smoothstep(0.0, 0.045, plane.y));
+    float falloff = 1.0 - smoothstep(0.0, 0.94, d);
+    float diskLight = particles * falloff * exp(-abs(bend) * 11.0);
+    color = vec3(0.28, 0.035, 0.92) * falloff * (inflow * 0.86 + 0.28 * particles) * (1.0 - silhouette);
+    color += vec3(0.82, 0.08, 1.0) * (diskLight + band) * shadow;
+    color += vec3(1.4, 0.54, 1.10) * (orbit + band * band * shadow);
+    mask = 0.98 * silhouette + 0.26 * falloff * (1.0 - silhouette);
+    float release = smoothstep(0.0, 0.13, burst);
+    mask *= 1.0 - release;
+    color *= 1.0 - release;
+    if (t >= 0.70) {
+      float front = 0.056 + 0.94 * sqrt(burst);
+      float wave = filament(d - front + 0.038 * (disk.y - 0.5), 0.012 + px);
+      float rays = pow(0.5 + 0.5 * sin(36.0 * a + 3.0 * disk.z), 6.0);
+      float jet = exp(-abs(plane.y) * 108.0) * (1.0 - burst);
+      float ejecta = exp(-abs(d - front) * 5.0) * (rays * 0.65 + particles * 0.33);
+      color += vec3(0.95, 0.025, 0.84) * (ejecta + wave);
+      color += vec3(1.6, 0.76, 1.30) * (wave * wave + jet + exp(-d * d * 48.0) * (1.0 - burst));
+      envelope *= 1.0 - smoothstep(0.47, 1.0, burst);
+    }
+  }
+  color *= mix(vec3(1.0), v_color.rgb, 0.36);
+  return vec4(color * energy, mask) * envelope * v_color.a;
+}
+
+// Local +Y is the flight direction. The silhouettes below stay distinct
+// at their native diameters (14–32px), even when all colors flash white.
+float enemyHull(int id, vec2 p, float d) {
+  vec2 q = vec2(abs(p.x), p.y);
+  if (id == 12) {
+    // Dasher: swept delta wings flanking a long spear.
+    float wing = max(abs(q.x + 0.48 * q.y - 0.49) * 0.9 - 0.136, abs(q.y) - 0.78);
+    return min(wing, sdDiamond(p * vec2(2.92, 0.86), 1.0));
+  }
+  if (id == 13) {
+    // Splitter: three plates waiting to separate.
+    vec2 plate = rot2(u_time * 0.52) * p;
+    float a = atan(plate.y, plate.x + 1e-8);
+    float sector = floor(a * 0.477465 + 0.5);
+    plate = rot2(sector * 2.094395) * plate;
+    return sdHexagon(plate - vec2(0.53, 0.0), 0.393);
+  }
+  if (id == 14) {
+    // Orbiter: a fast, asymmetric pair of moons.
+    vec2 spin = rot2(u_time * 2.12) * p;
+    float crescent = max(abs(d - 0.81) - 0.114, 0.35 - abs(spin.x));
+    float orb = length(abs(spin) - vec2(0.57, 0.57)) - 0.20;
+    return min(min(orb, crescent), d - 0.39);
+  }
+  if (id == 15) {
+    // Emitter: a fork enclosing a gap where projectiles leave the barrel.
+    float arm = sdDiamond(vec2((q.x - 0.51) * 1.8, q.y - 0.19), 0.76);
+    float body = sdHexagon(p + vec2(0.0, 0.25), 0.57);
+    return min(arm, body);
+  }
+  if (id == 16) {
+    // Umbra: smooth, crescent-shaped wings.
+    return max(length(p) - 0.97, 0.91 - length(p + vec2(0.0, 0.61)));
+  }
+  if (id == 17) {
+    // Weaver: opposing pincers channel a tether through the waist.
+    vec2 jaw = rot2(0.14 * sin(u_time * 5.0)) * p;
+    return max(sdHexagon(jaw, 0.79), 0.78 * abs(jaw.y) - abs(jaw.x) - 0.21);
+  }
+  if (id == 18) {
+    // Reflector: the point of the shield is opposite its rear weak spot.
+    float crest = max(abs(p.x) - 0.85, abs(p.y) - 0.72);
+    return max(crest, -0.83 - q.y + q.x * 0.83);
+  }
+  if (id == 19) {
+    // Anchor: a thick disk with three radial locking tabs.
+    float sector = floor(atan(p.y, p.x + 1e-8) * 0.477465 + 0.5);
+    vec2 local = rot2(2.094395 * sector) * p;
+    float tab = max(abs(local.x - 0.78) - 0.22, abs(local.y) - 0.20);
+    return min(tab, abs(d - 0.52) - 0.167);
+  }
+  if (id == 20) {
+    // Stalker: forward-facing talons.
+    float arm = max(abs(q.x - 0.58 + 0.30 * q.y) - 0.17, abs(q.y) - 0.82);
+    return min(arm, sdDiamond(p + vec2(0.0, 0.22), 0.66));
+  }
+  // Carrier: two swept gold wing cases.
+  vec2 shell = rot2(-0.33) * (q - vec2(0.42, 0.06));
+  return min(sdHexagon(shell * vec2(1.57, 0.94), 0.64), sdDiamond(p, 0.81));
+}
+
 // Velocity-independent orientation comes from the camera-relative bearing.
 // Hashed world coordinates would jitter every frame as enemies move.
 void main() {
-  int shape = int(v_shape + 0.5);
+  int shape = int(v_shape);
   float d = length(v_uv);
   float aa = max(0.012, length(vec2(dFdx(v_uv.x), dFdy(v_uv.y))) * 0.51);
   vec3 tint = v_color.rgb * v_color.rgb;
@@ -158,6 +344,10 @@ void main() {
   float mask = 0.0;
   vec3 emission = vec3(0.0);
 
+  if (shape >= 8 && shape < 12) {
+    fragColor = fusion(shape, v_uv, d, fract(v_shape), aa * 1.38);
+    return;
+  }
   if (shape == 0) {
     // Particles and soft ambient light don't occlude the playfield.
     float dotMask = (1.0 - smoothstep(0.42 - aa, 0.56 + aa, d)) * smoothstep(0.42, 0.8, v_color.a);
@@ -168,11 +358,18 @@ void main() {
       emission = tint * mask;
     } else {
       emission = tint * (dotMask + aura) + dotMask * 0.24;
+      if (glow > 0.75 && v_radius < 6.0 && u_detail > 0.5) {
+        vec2 shard = abs(rot2(v_radius * 1.17) * v_uv);
+        float tail = exp(-1.35 * shard.x - 5.7 * shard.y) * (1.0 - smoothstep(1.5, 1.95, d));
+        emission += ((tint + 0.18) * tail + vec3(0.48) * dotMask) * glow;
+        emission *= u_particle_gain;
+      }
     }
   } else if (shape == 4) {
     // Measure rings in screen pixels so giant threat waves stay thin and clear.
     float width = clamp(1.05 + v_radius * 0.006, 1.0, 2.8);
     float offset = (d - 0.96) / max(aa * 1.38, width / max(v_radius, 1.0));
+    if (abs(offset) > 16.0) discard;
     float rim = exp(-offset * offset);
     float refraction = exp(-abs(offset + 1.45) * 1.65);
     float halo = exp(-abs(offset) * 0.41) * (1.0 - smoothstep(1.15, 1.34, d));
@@ -217,6 +414,19 @@ void main() {
       float face = mix(0.21, 0.9, step(0.0, p.x));
       body = tint * tint * (face + ridge * 0.65) + tint * 0.16;
       edge = mix(tint, vec3(1.0), 0.05 + smoothstep(0.32, 1.0, p.y) * 0.64);
+      if (fract(v_shape) > 0.0) {
+        // Paired hot engines identify a squadron before it breaks formation.
+        vec2 jets = vec2((abs(p.x) - 0.47) * 5.2, (p.y + 0.56) * 1.8);
+        emission = (tint + vec3(0.52, 0.25, 0.08)) * exp(-dot(jets, jets));
+      }
+    } else if (shape >= 12) {
+      vec2 p = vec2(dot(v_uv, vec2(-v_forward.y, v_forward.x)), dot(v_uv, v_forward));
+      sd = enemyHull(shape, p, d);
+      float bevel = smoothstep(-0.22, -0.08, sd);
+      float shine = 0.5 + 0.5 * dot(normalize(v_uv + vec2(0.0001)), vec2(-0.6, -0.8));
+      body = tint * (0.085 + bevel * (0.22 + 0.58 * shine));
+      body += tint * (0.21 + 0.06 * sin(u_time * 6.0)) * step(0.0, p.x * p.y);
+      edge = mix(tint, vec3(1.0), 0.04 + 0.42 * shine * shine);
     } else if (shape == 7) {
       // A six-facet rotating iris around a bright core-specific insignia.
       vec2 p = rot2(u_time * 0.64) * v_uv;
@@ -275,8 +485,12 @@ void main() {
     mask = 1.0 - smoothstep(-aa, aa, sd);
     float bevel = exp(-abs(sd) / max(aa * 0.85, 0.019));
     float halo = exp(-max(sd, 0.0) * 5.2) * (1.0 - mask) * (1.0 - smoothstep(1.36, 1.98, d));
-    emission = body * mask + edge * bevel * (0.93 + glow * 0.28);
+    emission += body * mask + edge * bevel * (0.93 + glow * 0.28);
     emission += tint * halo * (0.12 + glow * 0.086);
+    // A slim dark keyline keeps incoming hulls visible over a hot Sunfall.
+    if (shape == 3 || shape >= 12) {
+      mask = 1.0 - smoothstep(0.2 * aa, 2.9 * aa, sd);
+    }
   }
 
   fragColor = vec4(emission, mask) * v_color.a;
@@ -306,6 +520,9 @@ out float v_thickness;
 out vec4  v_color;
 out float v_glow;
 out float v_pad;
+flat out vec3 v_spectrum;
+uniform float u_time;
+uniform float u_detail;
 
 vec2 projectGlobe(vec2 rel) {
   float d = length(rel);
@@ -330,7 +547,11 @@ void main() {
   vec2 dir = len > 0.0001 ? delta / len : vec2(1.0, 0.0);
   vec2 perp = vec2(-dir.y, dir.x);
 
+  // Most physical rays carry a second thin filament. Keep those quads
+  // tight, particularly when several thousand segments overlap.
   float pad = a_thickness * 2.75 + 9.0;
+  if (a_thickness <= 1.01 && a_glow < 0.60) pad = 4.6;
+  if (u_detail < 0.5) pad *= 0.75;
   float along = (a_quad.x * 0.5 + 0.5) * len + a_quad.x * pad;
   float side  = a_quad.y * pad;
 
@@ -345,6 +566,10 @@ void main() {
   v_color         = a_color;
   v_glow          = a_glow;
   v_pad           = pad;
+  // Direction-dependent interference lets dense overlapping RGB rays retain
+  // distinct spectral bands. Keep the color phase coherent over the salvo.
+  float wave = atan(dir.y, dir.x) * 3.0 - u_time * 1.38;
+  v_spectrum = 0.76 + 0.54 * cos(wave + vec3(0.0, 2.094395, 4.18879));
 }
 `;
 
@@ -357,8 +582,10 @@ in float v_thickness;
 in vec4  v_color;
 in float v_glow;
 in float v_pad;
+flat in vec3 v_spectrum;
 
 uniform float u_time;
+uniform float u_detail;
 uniform float u_beam_density; // auto-attenuates per-beam energy when 100s of beams overlap
 
 out vec4 fragColor;
@@ -388,9 +615,28 @@ void main() {
   light += outline * rim * (0.21 + 0.22 * strength);
   light += tint * tint * (0.35 + 0.12 * pulse) * haze * strength;
   light += mix(tint, vec3(1.0), 0.33) * flare * strength;
+  // Two thin, counter-winding strands mark the fast-moving light packet.
+  // Keep the physical ray continuous; reserve the extra detail for primary
+  // volleys before dense multishot would obscure individual filaments.
+  if (v_thickness > 1.21 && u_beam_density > 0.33 && u_detail > 0.5) {
+    float phase = dot(tint, vec3(2.7, 3.1, 4.5));
+    float angle = v_uv.x * 0.058 - u_time * 21.0 + phase;
+    float spiral = sin(angle) * (1.54 * r + 1.42);
+    float wrap = exp(-abs(v_uv.y - spiral) * 1.86);
+    float counter = exp(-abs(v_uv.y + spiral) * 1.86);
+    float packet = pow(max(0.0, cos(angle * 0.56)), 6.0);
+    float ends = smoothstep(0.0, 9.0, min(v_uv.x, v_len - v_uv.x));
+    vec3 braid = mix(tint, vec3(0.66, 0.21, 1.0), 0.55) * wrap;
+    braid += mix(tint, vec3(0.15, 0.81, 1.0), 0.51) * counter;
+    vec2 star = abs(tip);
+    float glint = exp(-0.28 * star.y - 1.45 * star.x) + exp(-0.19 * star.x - 1.5 * star.y);
+    float detail = smoothstep(0.33, 0.86, u_beam_density) * strength;
+    light += detail * (braid * (0.13 + packet * 0.46) * ends + glint * (0.39 + tint));
+  }
   // Only attenuate the wider light spill twice. Dense builds retain their
   // fine filaments while the dark spaces between beams remain open.
   float density = mix(u_beam_density, 1.0, center);
+  light *= mix(v_spectrum, vec3(1.0), smoothstep(0.16, 0.46, u_beam_density));
   fragColor = vec4(light * (density * u_beam_density * v_color.a * feather), 0.0);
 }
 `;
@@ -453,6 +699,7 @@ in vec2 v_uv;
 
 uniform vec2 u_resolution;
 uniform sampler2D u_nebula;
+uniform float u_detail;
 uniform float u_dither;
 uniform vec2 u_drift;
 uniform vec3 u_cam_normal;
@@ -485,28 +732,139 @@ vec3 stars(vec2 p, float period, float brightness) {
   return tint * (brightness * light * star.z * star.z);
 }
 
+// Spherical gas giant with a tilted particulate ring. The same plane is used
+// both for the visible ellipse and for projecting its shadow onto the planet.
+float iceRings(float radial) {
+  float fine = 0.59 + 0.25 * sin(81.0 * radial + sin(radial * 34.0)) + 0.16 * cos(114.0 * radial);
+  float dust = smoothstep(1.14, 1.28, radial) * (1.0 - smoothstep(1.42, 1.57, radial));
+  float belt = smoothstep(1.586, 1.61, radial) * (1.0 - smoothstep(1.67, 1.78, radial));
+  return (dust + 0.65 * belt) * fine + 0.42 * exp(-abs(radial - 1.825) * 180.0);
+}
+
+vec3 giant(vec3 bg, vec2 screen, vec3 ocean, vec3 dawn) {
+  float radius = min(u_resolution.y * 0.267, u_resolution.x * 0.26);
+  // Rays through the ring are evaluated in a basis aligned with the equator.
+  float orbit = u_time * 0.018;
+  vec2 center = u_resolution * vec2(0.348, -0.245);
+  center += vec2(0.56 * sin(orbit), 0.27 * sin(orbit * 1.57)) * radius;
+  center -= sin(u_drift / 1360.0) * radius * 0.24;
+  vec2 raw = (screen - center) / radius;
+  float r2 = dot(raw, raw);
+  if (r2 > 6.25) return bg;
+  float tilt = 0.39 + 0.14 * sin(orbit);
+  vec2 p = mat2(cos(tilt), sin(tilt), -sin(tilt), cos(tilt)) * raw;
+  float k = 0.273 + 0.073 * sin(orbit * 1.23);
+  vec3 axis = vec3(0.0, -sqrt(1.0 - k * k), k);
+  vec3 sun = normalize(vec3(-0.85, -0.39, -0.68 + 0.26 * sin(orbit)));
+  float d = sqrt(r2);
+  float limb = d - 1.0;
+  float incidence = max(0.0, dot(normalize(sun.xy), p / max(0.001, d)));
+  vec3 air = mix(ocean, dawn, incidence * incidence);
+  vec3 col = bg;
+  if (d <= 1.01) {
+    vec3 n = vec3(p, sqrt(max(0.0, 1.0 - r2)));
+    float y = dot(n, axis);
+    float x = atan(n.x, dot(n, vec3(0.0, k, -axis.y)) + 1e-8);
+    vec2 uv = vec2(x * 0.159155 + 0.35 + u_time * 0.00165, y);
+    vec4 flow = textureLod(u_nebula, uv * vec2(1.0, 0.53), 0.28);
+    float jet = y + 0.13 * (flow.g - 0.5) + 0.034 * flow.r;
+    vec4 cloud = textureLod(u_nebula, vec2(uv.x * 2.0 - u_time * 0.0011, jet * 2.42), 0.0);
+    float storms = 0.57 * cloud.b + 0.85 * flow.r + 0.35 * cloud.a;
+    float stripe = 0.5 + 0.5 * sin(jet * 41.0 + 0.85 * sin(y * 24.0) + cloud.r);
+    float weather = (0.23 + 0.76 * stripe) * storms * storms;
+    float diffuse = max(0.0, dot(n, sun));
+    float shadowT = -y / dot(axis, sun);
+    if (shadowT > 0.0) diffuse *= 1.0 - 0.70 * iceRings(length(n + sun * shadowT));
+    vec3 rock = mix(vec3(0.002, 0.004, 0.012), ocean * 0.042, weather);
+    rock += ocean * (0.054 + 0.28 * weather) * diffuse;
+    rock += mix(ocean, dawn, 0.34) * diffuse * diffuse * (0.23 + cloud.g * 0.44);
+    float haze = pow(max(0.0, 1.0 - n.z), 3.8);
+    rock += air * haze * (0.062 + 0.56 * incidence);
+    col = mix(rock, bg, smoothstep(-0.005, 0.005, limb));
+  }
+
+  // The planet eclipses the far side of its rings, and casts a long shadow
+  // over the near side. Ring scattering brightens toward the light source.
+  float radial = length(vec2(p.x, p.y / k));
+  if (radial > 1.02 && radial < 1.92 && (p.y > 0.0 || d > 1.0)) {
+    vec3 particle = vec3(p, -p.y * axis.y / k);
+    float shadow = length(particle + max(-dot(particle, sun), 0.0) * sun);
+    float backlit = 0.31 + 0.56 * incidence;
+    float rings = iceRings(radial) * backlit * (0.07 + 0.93 * smoothstep(0.95, 1.16, shadow));
+    col += mix(ocean, dawn, 0.48) * rings * 0.23;
+  }
+  float corona = exp(-abs(limb) * 18.0) + 0.22 * exp(-abs(limb) * 4.2);
+  float edge = exp(-abs(limb) * 175.0);
+  col += air * (0.13 * corona + edge * 0.71) * (0.11 + incidence * incidence);
+  vec2 source = mat2(cos(tilt), -sin(tilt), sin(tilt), cos(tilt)) * normalize(sun.xy);
+  vec2 flare = raw - source;
+  float shaft = exp(-abs(flare.y) * 127.0 - abs(flare.x) * 4.2);
+  float diff = exp(-abs(flare.x * 0.74 - flare.y * 0.68) * 154.0 - length(flare) * 14.0);
+  col += dawn * (0.64 * exp(-length(flare) * 10.2) + shaft * 0.48);
+  col += vec3(1.14, 1.05, 0.93) * (diff * 0.55 + exp(-dot(flare, flare) * 950.0));
+  return mix(bg, col, 1.0 - smoothstep(2.0, 2.50, d));
+}
+
+vec3 satellite(vec3 bg, vec2 screen, vec3 dawn) {
+  float radius = min(u_resolution.x, u_resolution.y) * 0.084;
+  vec2 center = u_resolution * vec2(-0.323, 0.229);
+  center += vec2(0.81 * sin(u_time * 0.035), 0.66 * sin(u_time * 0.056)) * radius;
+  vec2 q = (screen - center) / radius + 0.75 * sin(u_drift / 1160.0);
+  float d = length(q);
+  if (d > 1.82) return bg;
+  vec3 n = vec3(q, sqrt(max(0.0, 1.0 - d * d)));
+  vec3 sun = normalize(vec3(0.82, -0.50, -0.67));
+  vec4 surface = textureLod(u_nebula, n.xy * 0.29 + n.z * 0.135 + 0.62, 0.0);
+  float diffuse = max(0.0, dot(n, sun));
+  float stone = surface.x * surface.y + surface.z * 0.27 + 0.18 * surface.w + 0.10;
+  vec3 moon = vec3(0.002, 0.002, 0.007) + dawn * 0.72 * stone * stone * diffuse;
+  moon += vec3(0.006, 0.008, 0.018) * stone;
+  float limb = abs(d - 1.0);
+  float light = exp(-limb * 33.0) + 0.17 * exp(-limb * 5.0);
+  return mix(moon, bg, smoothstep(0.984, 1.014, d)) + dawn * (0.015 + 0.24 * diffuse) * light;
+}
+
 vec3 starfield(vec2 screen) {
-  // Two separately drifting layers. Shape the dust into a broken arc around
-  // the player, leaving the central region darker for dodging and targeting.
-  vec2 p = screen / max(800.0, min(u_resolution.x, u_resolution.y) * 1.18);
-  vec2 uv = 0.5 + p * 0.60 + u_drift * 0.000047 + vec2(u_time * 0.00055, 0.0);
+  // The light source cools and heats over the course of a run.
+  float heat = clamp(0.22 * (1.0 - cos(u_time * 0.071)) + u_intensity * 0.31 + u_boss_mood * 0.78, 0.0, 1.0);
+  vec3 ocean = mix(vec3(0.058, 0.41, 1.0), vec3(0.57, 0.068, 0.96), heat);
+  vec3 dawn = mix(vec3(0.51, 0.79, 1.0), vec3(1.0, 0.34, 0.13), heat);
+  vec3 fire = mix(vec3(0.69, 0.075, 0.66), vec3(1.0, 0.07, 0.135), heat);
+  float aurora = smoothstep(0.1, 0.98, sin(u_time * 0.054 - 0.54)) * (1.0 - 0.75 * u_boss_mood);
+  ocean = mix(ocean, vec3(0.036, 0.80, 0.65), aurora);
+  dawn = mix(dawn, vec3(1.0, 0.64, 0.27), aurora);
+  fire = mix(fire, vec3(0.58, 0.18, 0.88), aurora);
+
+  // Curl dusty sheets around a bright, fragmented spine. Background stars
+  // disappear into the thickest dust. Foreground motes drift faster.
+  float h = min(u_resolution.x * 1.48, u_resolution.y);
+  vec2 p = screen / h;
+  vec2 uv = 0.5 + p * 0.53 + u_drift * 0.000047 + vec2(u_time * 0.00055, 0.0);
   vec4 nebula = texture(u_nebula, uv);
   vec4 veil = texture(u_nebula, uv.yx * 1.93 + u_drift * 0.000078 + 0.36);
-  float fold = p.y + 0.52 * p.x + nebula.x * 0.43 - 0.21;
-  float lane = abs(fold) - 0.33 + 0.33 * (nebula.y - 0.5);
-  float arc = exp(-lane * lane * 26.0);
-  float shell = smoothstep(0.02, 0.29, dot(p, p));
-  float mist = smoothstep(0.29, 0.73, nebula.x) * (0.45 + 0.8 * veil.r);
-  float wisps = (0.17 + 0.70 * nebula.z + 0.21 * veil.b) * mist;
-  float grit = 0.74 + nebula.a * 0.52;
-  float glow = (0.12 + arc * 0.88) * (0.16 + shell * 0.84) * wisps * grit;
-  float hue = smoothstep(0.23, 0.70, nebula.y + 0.35 * p.x + 0.15 * (veil.g - 0.5));
-  vec3 pigment = mix(vec3(0.004, 0.071, 0.198), vec3(0.095, 0.014, 0.208), hue);
-  pigment = mix(pigment, vec3(0.164, 0.009, 0.098), u_boss_mood * 0.62);
-  vec3 space = vec3(0.002, 0.0032, 0.011) + pigment * glow * (0.95 + 0.30 * u_intensity);
-  space += vec3(0.001, 0.002, 0.009) * (mist + shell);
-  space += stars(screen + u_drift * 0.088, 15.0, 0.029 + glow * 0.46);
-  space += stars(screen + u_drift * 0.225, 39.0, 0.198);
+  vec4 dust = texture(u_nebula, uv * 3.14 + nebula.gr * 0.085 + 0.14);
+  float diagonal = p.y + 0.57 * p.x + 0.22 + 0.54 * (nebula.y - 0.48);
+  float seam = diagonal + 0.093 * (veil.x - 0.46) + 0.036 * (dust.x - 0.45);
+  float ridge = exp(-abs(seam) * 22.0);
+  float lane = exp(-abs(diagonal) * 5.3) + 0.35 * exp(-abs(diagonal - 0.65) * 4.6);
+  float shell = smoothstep(0.015, 0.28, dot(p, p));
+  float gas = (0.53 * nebula.r + 0.38 * veil.g + 0.33 * veil.b);
+  float wisps = (0.16 + 0.67 * nebula.z + 0.28 * dust.z) * gas * gas;
+  float grit = 0.48 + nebula.a * 0.73 + 0.29 * dust.g;
+  float glow = (0.18 + lane + ridge * 0.75) * (0.11 + shell * 0.89) * wisps * grit;
+  float hue = smoothstep(0.21, 0.67, nebula.y + 0.67 * p.x + 0.22 * (veil.g - 0.5));
+  vec3 pigment = mix(ocean, fire, hue);
+  vec3 space = vec3(0.0018, 0.0028, 0.011) + pigment * glow * (0.24 + 0.050 * u_intensity);
+  float cracks = (0.14 + dust.b * dust.b + 0.4 * veil.b) * ridge * shell * grit;
+  space += dawn * cracks * 0.106;
+  space += pigment * (0.002 + 0.025 * lane * gas);
+  space += stars(screen + u_drift * 0.063, 12.0, 0.053 + glow * 0.81);
+  space += stars(screen + u_drift * 0.135, 39.0, 0.22 + glow * 0.36);
+  if (u_detail > 0.5) {
+    space = giant(space, screen, ocean, dawn);
+    space = satellite(space, screen, dawn);
+    space += stars(screen + u_drift * 0.30, 86.0, 0.44);
+  }
   return space;
 }
 

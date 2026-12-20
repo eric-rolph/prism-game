@@ -47,6 +47,7 @@ export interface RenderFxParams {
   lowHp: number;
   bossMood: number;
   core: number;
+  elapsed: number;
 }
 
 export class Renderer {
@@ -82,6 +83,7 @@ export class Renderer {
 
   // Cached uniform locations.
   private uGridRes!: WebGLUniformLocation | null;
+  private uGridDetail!: WebGLUniformLocation | null;
   private uGridDrift!: WebGLUniformLocation | null;
   private uGridNebula!: WebGLUniformLocation | null;
   private uGridCamNormal!: WebGLUniformLocation | null;
@@ -98,12 +100,15 @@ export class Renderer {
   private uCircleShake!: WebGLUniformLocation | null;
   private uCircleRadius!: WebGLUniformLocation | null;
   private uCircleCore!: WebGLUniformLocation | null;
+  private uCircleDetail!: WebGLUniformLocation | null;
+  private uCircleParticleGain!: WebGLUniformLocation | null;
   private uCircleTime!: WebGLUniformLocation | null;
 
   private uBeamRes!: WebGLUniformLocation | null;
   private uBeamCam!: WebGLUniformLocation | null;
   private uBeamShake!: WebGLUniformLocation | null;
   private uBeamRadius!: WebGLUniformLocation | null;
+  private uBeamDetail!: WebGLUniformLocation | null;
   private uBeamTime!: WebGLUniformLocation | null;
   private uBeamDensity!: WebGLUniformLocation | null;
 
@@ -186,6 +191,7 @@ export class Renderer {
 
     // Uniform lookups.
     this.uGridRes = gl.getUniformLocation(this.gridProg, 'u_resolution');
+    this.uGridDetail = gl.getUniformLocation(this.gridProg, 'u_detail');
     this.uGridDrift = gl.getUniformLocation(this.gridProg, 'u_drift');
     this.uGridNebula = gl.getUniformLocation(this.gridProg, 'u_nebula');
     gl.useProgram(this.gridProg);
@@ -199,17 +205,23 @@ export class Renderer {
     this.uGridIntensity = gl.getUniformLocation(this.gridProg, 'u_intensity');
     this.uGridBossMood = gl.getUniformLocation(this.gridProg, 'u_boss_mood');
 
+    // Texture unit 0 stays bound to the nebula atlas through both draw passes.
+    gl.useProgram(this.circleProg);
+    gl.uniform1i(gl.getUniformLocation(this.circleProg, 'u_nebula'), 0);
     this.uCircleRes = gl.getUniformLocation(this.circleProg, 'u_resolution');
     this.uCircleCam = gl.getUniformLocation(this.circleProg, 'u_camera');
     this.uCircleShake = gl.getUniformLocation(this.circleProg, 'u_shake');
     this.uCircleRadius = gl.getUniformLocation(this.circleProg, 'u_arena_radius');
     this.uCircleCore = gl.getUniformLocation(this.circleProg, 'u_core');
+    this.uCircleDetail = gl.getUniformLocation(this.circleProg, 'u_detail');
+    this.uCircleParticleGain = gl.getUniformLocation(this.circleProg, 'u_particle_gain');
     this.uCircleTime = gl.getUniformLocation(this.circleProg, 'u_time');
 
     this.uBeamRes = gl.getUniformLocation(this.beamProg, 'u_resolution');
     this.uBeamCam = gl.getUniformLocation(this.beamProg, 'u_camera');
     this.uBeamShake = gl.getUniformLocation(this.beamProg, 'u_shake');
     this.uBeamRadius = gl.getUniformLocation(this.beamProg, 'u_arena_radius');
+    this.uBeamDetail = gl.getUniformLocation(this.beamProg, 'u_detail');
     this.uBeamTime = gl.getUniformLocation(this.beamProg, 'u_time');
     this.uBeamDensity = gl.getUniformLocation(this.beamProg, 'u_beam_density');
 
@@ -489,13 +501,14 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.nebula);
     gl.uniform1i(this.uGridNebula, 0);
+    gl.uniform1f(this.uGridDetail, this.bloomScale());
     gl.uniform2f(this.uGridDrift, this.driftX, this.driftY);
     gl.uniform3f(this.uGridCamNormal, cnx, cny, cnz);
     gl.uniform3f(this.uGridCamEast, cex, cey, cez);
     gl.uniform3f(this.uGridCamNorth, cux, cuy, cuz);
     gl.uniform2f(this.uGridShake, shake[0], shake[1]);
     gl.uniform1f(this.uGridRadius, arenaRadius);
-    gl.uniform1f(this.uGridTime, time);
+    gl.uniform1f(this.uGridTime, fx.elapsed);
     gl.uniform1f(this.uGridIntensity, fx.intensity);
     gl.uniform1f(this.uGridBossMood, fx.bossMood);
     gl.bindVertexArray(this.fsVao);
@@ -513,7 +526,8 @@ export class Renderer {
       gl.uniform2f(this.uBeamCam, camera[0], camera[1]);
       gl.uniform2f(this.uBeamShake, shake[0], shake[1]);
       gl.uniform1f(this.uBeamRadius, arenaRadius);
-      gl.uniform1f(this.uBeamTime, time);
+      gl.uniform1f(this.uBeamDetail, this.bloomScale());
+      gl.uniform1f(this.uBeamTime, fx.elapsed);
       gl.uniform1f(this.uBeamDensity, beamDensity);
       gl.bindVertexArray(this.beamVao);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.beamInstanceBuf);
@@ -532,7 +546,11 @@ export class Renderer {
       gl.uniform2f(this.uCircleCam, camera[0], camera[1]);
       gl.uniform2f(this.uCircleShake, shake[0], shake[1]);
       gl.uniform1f(this.uCircleRadius, arenaRadius);
-      gl.uniform1f(this.uCircleTime, time);
+      // Large volleys can shed thousands of tiny flecks at once.
+      const gain = Math.max(0.36, 1 / (1 + Math.max(0, circleCount - 680) / 1650));
+      gl.uniform1f(this.uCircleDetail, this.bloomScale());
+      gl.uniform1f(this.uCircleParticleGain, gain);
+      gl.uniform1f(this.uCircleTime, fx.elapsed);
       gl.uniform1i(this.uCircleCore, fx.core);
       gl.bindVertexArray(this.circleVao);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.circleInstanceBuf);
@@ -610,8 +628,9 @@ export class Renderer {
     gl.uniform1f(this.uCompTime, time);
     gl.uniform1f(this.uCompIntensity, fx.intensity);
     gl.uniform1f(this.uCompBloomScale, this.bloomScale());
-    gl.uniform1f(this.uCompScreenFlash, fx.screenFlash);
-    gl.uniform1f(this.uCompDamageFlash, fx.damageFlash);
+    const flashGain = this.quality === 'reduced' ? 0.34 : 1;
+    gl.uniform1f(this.uCompScreenFlash, fx.screenFlash * flashGain);
+    gl.uniform1f(this.uCompDamageFlash, fx.damageFlash * flashGain);
     gl.uniform1f(this.uCompLowHp, fx.lowHp);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 

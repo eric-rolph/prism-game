@@ -78,6 +78,9 @@ pub enum MiniBossKind {
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum EnemyState {
     Drifting,
+    /// Squadron drone. Signed bank selects the attack lane. `charge_dir` is
+    /// tangent velocity in px/s and `state_timer` is the age of this pass.
+    Formation { bank: i8 },
     /// Dasher telegraph before charge (countdown timer stored in `state_timer`).
     Telegraphing,
     /// Dasher charging in `charge_dir`.

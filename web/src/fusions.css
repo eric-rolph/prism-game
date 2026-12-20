@@ -1,0 +1,134 @@
+/* The four buttons are recipe pins. Only the three large cards spend a rank. */
+#levelup { gap: clamp(10px,2.2vh,24px); padding: 16px; }
+#levelup-header { gap: 1px; }
+#levelup-rank { font-size: clamp(24px,4.9vh,46px); }
+#levelup .shard-card { min-height: 0; padding: 18px; gap: 9px; }
+#levelup .shard-mouse-tag { font-size: 11px; }
+#fusions { width: min(908px,100%); }
+.fusion-guide, #fusion-tip, .fusion-summary, .fusion-summary span, .fusion-reward b {
+  display: flex; align-items: center; gap: 8px;
+}
+.fusion-guide { color: #b3c4e1; margin-bottom: 7px; font-size: 13px; }
+.fusion-guide strong { color: #edfcff; font-size: 12px; letter-spacing: 2px; }
+.fusion-guide kbd {
+  border: 1px solid #91b0d960; padding: 0 5px; border-radius: 4px;
+  font: 600 11px var(--font-display); color: #e2f3ff;
+}
+.fusion-guide::after { content:''; height: 1px; background: linear-gradient(90deg,#7499cd55,transparent); flex: 1; }
+#fusion-list { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap: 8px; }
+#fusion-list button {
+  font: 500 15px var(--font-display); text-align:left; padding: 9px 10px;
+  border: 1px solid #7cabdf42; border-radius: 9px; color: #e1eafb;
+  display:grid; grid-template-columns: 32px 1fr auto; align-items:center; column-gap: 7px; row-gap: 3px;
+  background: linear-gradient(120deg, color-mix(in srgb,var(--fc) 10%,#081226),#081328);
+  cursor:pointer; transition: border-color 140ms, box-shadow 140ms;
+}
+#fusion-list svg, .fusion-reward svg, .fusion-summary svg {
+  width: 32px; height: 32px; grid-row: 1 / 3; color:var(--fc,currentColor);
+  filter: drop-shadow(0 0 6px color-mix(in srgb,currentColor 50%,transparent));
+}
+#fusion-list small { grid-column: 2 / 4; color:#a4b6d4; font-size: 11px; text-transform:capitalize; }
+#fusion-list u { color:white; font-weight:700; text-decoration: underline 1.5px var(--fc); text-underline-offset: 2px; }
+#fusion-list b { font-size:11px; color:var(--fc); }
+#fusion-list button.online strong { color:var(--fc); }
+#fusion-list button:is(:hover,:focus-visible,[aria-pressed=true]) { border-color:var(--fc); }
+#fusion-list button[aria-pressed=true] {
+  box-shadow: 0 0 16px color-mix(in srgb,var(--fc) 16%,transparent), inset 0 -3px var(--fc);
+}
+#fusion-list button[aria-disabled=true] { cursor:help; }
+#fusion-tip { justify-content:center; min-height:38px; margin: 4px auto -10px; text-align:center; color:#bdcee4; font-size:13px; }
+#fusion-tip i { color:#88aedb; font-style:normal; }
+#fusion-tip b { color:#f5fdff; }
+#fusion-tip span { font-size: 12px; }
+.fusion-reward {
+  padding: 9px 10px; width:100%; grid-column:2; border-radius:6px;
+  background:color-mix(in srgb,var(--fc) 10%,transparent); border-left: 2px solid var(--fc);
+  font-size: 13px; line-height: 1.35; color:#f0f6ff;
+}
+.fusion-reward b { color:var(--fc); font-size:15px; gap:6px; margin-bottom:2px; }
+.fusion-reward em { font-style:normal; color:var(--fc); display:block; margin-top:3px; }
+.fusion-summary { flex-wrap:wrap; gap:6px 16px; margin: 10px 0; text-transform:none; }
+.fusion-summary div { flex-basis:100%; color:#d4e5ff; }
+.fusion-summary span { font-weight:700; font-size:13px; }
+.fusion-reward svg, .fusion-summary svg { width:19px; height:19px; }
+@media (max-width:950px), (max-height:760px) {
+  #levelup { padding: 10px 12px; gap: 10px; }
+  #levelup .shard-card { padding: 13px; gap: 7px; }
+  #fusion-tip { margin: 3px 0 -4px; font-size:12px; min-height:32px; }
+  #fusion-list button { font-size:14px; column-gap:5px; padding: 7px; grid-template-columns:25px 1fr auto; }
+  #fusion-list svg { width:24px; height:24px; }
+  #fusion-list small, #fusion-list b { font-size:10px; }
+}
+@media (max-width:800px), (max-height:670px) {
+  #levelup .shard-mouse-tag { display:none; }
+  #levelup .shard-card { gap:5px; padding: 11px; }
+  .fusion-reward { font-size:12px; padding:5px 8px; }
+  .fusion-reward b { font-size:13px; }
+  #fusion-tip { flex-wrap: wrap; gap: 2px 5px; }
+}
+@media (max-width:650px) {
+  #levelup { gap: 8px; }
+  #levelup .shard-card { padding: 9px; gap:4px 8px; }
+  #levelup .shard-name { font-size:15px; letter-spacing:0; }
+  #levelup .shard-desc { font-size:12px; }
+  #fusions { max-width:455px; }
+  #levelup .shard-diamonds { padding-right: 76px; }
+  #levelup .shard-level-txt { margin-left: 3px; font-size: 10px; }
+  #fusion-list { grid-template-columns:1fr 1fr; gap:5px; }
+  #fusion-list button { grid-template-columns: 20px 1fr auto; font-size:13px; row-gap:1px; padding: 5px 6px; min-height:45px; }
+  #fusion-list svg { grid-row:1; width:19px; height:19px; }
+  #fusion-list small { grid-column:1 / 4; }
+  #fusion-tip { min-height:43px; display:block; padding:4px 0; line-height:1.25; }
+  #fusion-tip span { display:block; font-size:11px; }
+  .fusion-guide { font-size:11px; gap:5px; }
+  .fusion-guide strong { font-size:10px; letter-spacing:1px; }
+  .fusion-guide kbd { display:none; }
+}
+@media (max-height:550px) and (orientation:landscape) {
+  #levelup { gap: 5px; padding: 6px 10px; }
+  #levelup-header { gap:10px; }
+  #levelup .shard-card { padding:8px 10px; gap:4px; }
+  #levelup .shard-top-row { position:absolute; top:6px; right:8px; }
+  #levelup .shard-diamonds { padding-right:40px; }
+  #levelup .shard-name { padding-right:36px; font-size:14px; }
+  #levelup .shard-tag-col, #levelup .shard-syn-callout:not(.ready) { display:none; }
+  #levelup .shard-desc { font-size:12px; }
+  #levelup .shard-banish-btn { padding:4px 8px; }
+  #fusion-tip { min-height:18px; margin:3px 0; }
+  #fusion-tip span { display:none; }
+  .fusion-guide { margin-bottom:3px; font-size:11px; }
+  #fusion-list button { padding:5px; font-size:13px; }
+  #levelup-footer .prism-btn { padding:7px 10px; }
+}
+
+@media (max-width:365px) {
+  #levelup .shard-name { font-size: 13px; }
+  #levelup .shard-level-txt { display:none; }
+  #levelup .shard-diamonds { padding-right:0; }
+  #fusion-list button { font-size:12px; grid-template-columns: 16px 1fr auto; }
+  #fusion-list svg { width:16px; height:16px; }
+  #fusion-list small { font-size:9px; }
+}
+
+@media (max-width:650px) and (max-height:700px) {
+  #levelup { padding:6px 8px; gap:5px; touch-action:pan-y; }
+  #levelup-header { flex-direction:row; gap:6px; }
+  #levelup-rank { font-size:19px; white-space:nowrap; }
+  #levelup-title { font-size:9px; letter-spacing:.3px; }
+  #levelup .shard-card { padding:7px 8px; gap:3px 6px; grid-template-columns: 38px 1fr; }
+  #levelup .shard-syn-callout:not(.ready), #levelup .shard-rarity { display:none; }
+  #levelup .shard-emblem { width:36px; height:36px; }
+  #levelup .shard-name { font-size:13px; }
+  #levelup .shard-desc { font-size:11px; }
+  #levelup .shard-level-txt { display:inline; }
+  #levelup .shard-diamonds { padding-right:66px; gap:5px; }
+  #levelup .shard-banish-btn { font-size:9px; padding:5px; }
+  #levelup-cards { gap:5px; }
+  #fusion-list button { padding:4px 5px 6px; min-height:40px; }
+  #fusion-tip { min-height:30px; margin: 1px 0 -3px; font-size:11px; }
+  #fusion-tip span { display:none; }
+  .fusion-guide { margin-bottom:4px; }
+  .fusion-reward { padding:3px 6px; font-size:11px; }
+  .fusion-reward b { margin-bottom:0; font-size:12px; }
+  .fusion-reward svg { width:16px; height:16px; }
+}

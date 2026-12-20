@@ -6,7 +6,7 @@
 
 import { TouchControls } from './touch.js';
 
-export type ModalGamepadAction = 'prev' | 'next' | 'confirm' | 'reroll' | 'skip' | null;
+export type ModalGamepadAction = 'prev' | 'next' | 'confirm' | 'reroll' | 'skip' | 'focus' | null;
 
 const STICK_DEADZONE = 0.16;
 
@@ -47,6 +47,7 @@ export class Input {
   private prevPadConfirm = false;
   private prevPadReroll = false;
   private prevPadSkip = false;
+  private prevPadFocus = false;
   private modalActionQueue: ModalGamepadAction[] = [];
 
   constructor(target: HTMLElement) {
@@ -204,6 +205,7 @@ export class Input {
 
     const btnA = Boolean(pad.buttons[0]?.pressed);
     const btnB = Boolean(pad.buttons[1]?.pressed);
+    const btnX = Boolean(pad.buttons[2]?.pressed);
     const btnY = Boolean(pad.buttons[3]?.pressed);
     const btnLB = Boolean(pad.buttons[4]?.pressed);
     const btnRB = Boolean(pad.buttons[5]?.pressed);
@@ -226,12 +228,14 @@ export class Input {
       if (goRight && !this.prevPadRight) this.modalActionQueue.push('next');
       if (btnA && !this.prevPadConfirm) this.modalActionQueue.push('confirm');
       if (btnY && !this.prevPadReroll) this.modalActionQueue.push('reroll');
+      if (btnX && !this.prevPadFocus) this.modalActionQueue.push('focus');
       if (btnB && !this.prevPadSkip) this.modalActionQueue.push('skip');
       this.prevPadLeft = goLeft;
       this.prevPadRight = goRight;
       this.prevPadConfirm = btnA;
       this.prevPadReroll = btnY;
       this.prevPadSkip = btnB;
+      this.prevPadFocus = btnX;
       this.prevPadDash = btnA || btnLT;
       this.prevPadFire = btnRT || btnRB;
       this.padFireHeld = false;
@@ -261,6 +265,7 @@ export class Input {
       this.prevPadConfirm = btnA;
       this.prevPadReroll = btnY;
       this.prevPadSkip = btnB;
+      this.prevPadFocus = btnX;
     }
   }
 

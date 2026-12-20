@@ -118,8 +118,9 @@ impl Game {
     pub(super) fn rebuild_spatial_grid(&mut self) {
         let origin = self.player.pos;
         let enemies = &self.enemies;
+        let frame = GlobeFrame::from_pos(origin);
         self.spatial
-            .rebuild(enemies.len(), |i| nearest_globe_delta(origin, enemies[i].pos));
+            .rebuild(enemies.len(), |i| frame.delta_to(enemies[i].pos));
         self.spatial_origin = origin;
         self.spatial_count = enemies.len();
         self.spatial_dirty = false;
@@ -131,8 +132,10 @@ impl Game {
             return;
         }
         // Soft separation keeps swarms flowing organically instead of collapsing to 1 pixel.
-        // Capped at 6 local neighbors per enemy via spatial grid -> O(N) deterministic.
-        let mut pushes = vec![Vec2::ZERO; count];
+        // Bounded neighborhood work even at the tip of a closing formation.
+        let pushes = &mut self.swarms.pushes;
+        pushes.clear();
+        pushes.resize(count, Vec2::ZERO);
         for i in 0..count {
             let e = &self.enemies[i];
             if e.spawn_grace > 0.0 || e.state == EnemyState::Charging {
@@ -141,7 +144,7 @@ impl Game {
             let pi = self.spatial.local_pos(i);
             let ri = e.radius;
             let mut acc = Vec2::ZERO;
-            self.spatial.visit_neighbors(i, 6, |j| {
+            self.spatial.visit_neighbors(i, 16, |j| {
                 let pj = self.spatial.local_pos(j);
                 let delta = pi - pj;
                 let min_dist = (ri + self.enemies[j].radius) * 0.90;
@@ -164,9 +167,20 @@ impl Game {
             }
         }
         let mut moved = false;
-        for (i, push) in pushes.into_iter().enumerate() {
+        for (i, &push) in pushes.iter().enumerate() {
             if push.length_squared() > 1e-6 {
-                move_on_globe(&mut self.enemies[i].pos, push);
+                let e = &mut self.enemies[i];
+                let local = parallel_transport_2d(self.player.pos, e.pos, push);
+                if matches!(e.state, EnemyState::Formation { .. }) {
+                    // Shed closing velocity on the collision normal. Retain
+                    // tangential momentum so squads slide around heavy units.
+                    let normal = local.normalize_or_zero();
+                    let closing = normal.dot(e.charge_dir).min(0.0);
+                    e.charge_dir -= normal * closing * (dt * 14.0).min(1.0);
+                    move_on_globe_transport(&mut e.pos, &mut e.charge_dir, local);
+                } else {
+                    move_on_globe(&mut e.pos, local);
+                }
                 moved = true;
             }
         }
@@ -389,7 +403,7 @@ impl Game {
 
     pub(super) fn enemy_cap_for_wave(&self) -> usize {
         if self.is_rush() {
-            return 54 + 6 * self.wave as usize;
+            return 80 + 27 * self.wave as usize;
         }
         let overdrive_minutes = ((self.time - OVERDRIVE_START) / 60.0).max(0.0);
         let overdrive_bonus = (overdrive_minutes * 18.0) as usize;
@@ -836,6 +850,11 @@ impl Game {
     }
 
     pub(super) fn spawn_death_particles(&mut self, pos: Vec2, kind: EnemyKind) {
+        // A screen-wide discharge should not leave thousands of particles
+        // competing with the next wave for visibility and CPU time.
+        if self.particles.len() >= Self::DEATH_PARTICLE_BUDGET {
+            return;
+        }
         let (_, _, _, _, color) = enemy_stats(kind, self.time / 60.0);
         let count = match kind {
             EnemyKind::Brute => 18,
@@ -845,7 +864,8 @@ impl Game {
             EnemyKind::Umbra => 16,
             _ => PARTICLE_COUNT_PER_DEATH,
         };
-        for _ in 0..count {
+        let count = if self.particles.len() > 200 { count.min(3) } else { count };
+        for _ in 0..count.min(Self::DEATH_PARTICLE_BUDGET - self.particles.len()) {
             let angle = self.rng.angle();
             let speed = self.rng.range(120.0, 280.0);
             self.particles.push(Particle {

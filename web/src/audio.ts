@@ -7,6 +7,7 @@ import { RIFT_OPEN, RIFT_TOUCH, RIFT_BURST, RIFT_EXPIRE } from './rifts.js';
 //   - Separate Music & SFX toggles + master dynamics compressor + smooth low-pass modal ducking.
 
 import { MusicEngine, MusicGameState } from './music.js';
+import { FUSION_ATTACKS, FusionAudio } from './fusionAudio.js';
 
 const AUDIO_RANK_UP = 1 << 0;
 const AUDIO_PLAYER_HIT = 1 << 1;
@@ -35,6 +36,7 @@ export class AudioManager {
   private sfxMasterGain: GainNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
   private music: MusicEngine | null = null;
+  private fusions: FusionAudio | null = null;
 
   // Continuous shimmering refraction beam bed.
   private beamOsc1: OscillatorNode | null = null;
@@ -112,6 +114,7 @@ export class AudioManager {
     this.sfxBus = ctx.createGain();
     this.sfxBus.gain.value = 1.0;
     this.sfxBus.connect(this.duckFilter);
+    this.fusions = new FusionAudio(ctx, this.sfxBus, nbuf, () => this.music!.getActiveScaleFreqs());
 
     // Stereo ping-pong glass cavern delay for SFX sparkles.
     const delaySend = ctx.createGain();
@@ -206,6 +209,7 @@ export class AudioManager {
 
   public toggleSfx(): boolean {
     this.sfxMuted = !this.sfxMuted;
+    if (this.sfxMuted) this.fusions?.stop();
     this.applySfxBus();
     return this.sfxMuted;
   }
@@ -230,6 +234,7 @@ export class AudioManager {
 
   public stopCombatVoices(): void {
     if (!this.ctx) return;
+    this.fusions?.stop();
     const now = this.ctx.currentTime;
     for (const gain of [this.beamGain, this.trackGain]) {
       gain?.gain.cancelScheduledValues(now);
@@ -245,6 +250,14 @@ export class AudioManager {
 
   public updateMusicState(state: Partial<MusicGameState>): void {
     this.music?.setGameState(state);
+  }
+
+  public playFusionUnlock(id: number, tier: number): void {
+    if (!this.sfxMuted) this.fusions?.unlock(id, tier);
+  }
+
+  public playKillBurst(tier: number): void {
+    if (!this.sfxMuted) this.fusions?.burst(tier);
   }
 
   private applySfxBus(): void {
@@ -436,6 +449,8 @@ export class AudioManager {
       this.panToggle = -this.panToggle;
       this.playGlassBell(hz, 0.068, 0.26, this.panToggle * 0.42, true);
     }
+
+    if (!this.sfxMuted && (eventBits & FUSION_ATTACKS)) this.fusions?.attacks(eventBits);
 
     // 5. Enemy shatter.
     if (killCount > 0 && this.killCooldown <= 0) {

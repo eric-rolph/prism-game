@@ -4,6 +4,19 @@
 use super::*;
 
 impl Game {
+    pub(super) const DEATH_PARTICLE_BUDGET: usize = 540;
+    const DEATH_RAY_BUDGET: usize = 72;
+
+    // Whiteout, marks, Martyrdom and Cascade all scan for secondary hits.
+    // A single frozen pack can trigger all of them on the same update.
+    fn reserve_death_ray(&mut self) -> bool {
+        if self.cascade_rays >= Self::DEATH_RAY_BUDGET {
+            return false;
+        }
+        self.cascade_rays += 1;
+        true
+    }
+
     pub(super) fn push_popup(&mut self, world_pos: Vec2, value: f32, kind: f32) {
         if value < 1.0 {
             return;
@@ -1261,6 +1274,9 @@ impl Game {
         for _ in 0..count {
             let base_a = self.rng.angle();
             for f in 0..fan_count {
+                if !self.reserve_death_ray() {
+                    return;
+                }
                 let offset = if fan_count > 1 {
                     (f as f32 - (fan_count - 1) as f32 * 0.5) * FAN_SPREAD
                 } else {
@@ -1311,7 +1327,8 @@ impl Game {
             });
         }
 
-        for _ in 0..particles {
+        let remaining = Self::DEATH_PARTICLE_BUDGET.saturating_sub(self.particles.len());
+        for _ in 0..remaining.min(particles as usize) {
             let angle = self.rng.angle();
             let speed = self.rng.range(80.0, 240.0);
             self.particles.push(Particle {
@@ -1329,6 +1346,9 @@ impl Game {
         let base_a = self.rng.angle();
         let color = [0.72, 0.95, 1.0];
         for i in 0..WHITEOUT_STARBURST_BEAMS {
+            if !self.reserve_death_ray() {
+                return;
+            }
             let a = base_a + i as f32 * std::f32::consts::TAU / WHITEOUT_STARBURST_BEAMS as f32;
             let dir = Vec2::new(a.cos(), a.sin());
             let end = tangent_endpoint_on_globe(origin, dir * WHITEOUT_STARBURST_REACH);
@@ -1582,5 +1602,26 @@ impl Game {
                 self.fire_cascade_beams(pos, cascade_level, fan_count, color);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frozen_swarm_shares_death_budgets_without_losing_rewards() {
+        let mut g = Game::new(1280.0, 720.0, 42);
+        g.inventory.unlock_evolution(EvolutionKind::Whiteout);
+        g.inventory.upgrade(ShardKind::Cascade);
+        g.fire_cascade_beams(Vec2::ZERO, 1, 1, [1.0; 3]);
+        for _ in 0..200 {
+            g.on_enemy_death(Vec2::ZERO, EnemyKind::Drone, 0, false, true, None, false, 0);
+        }
+        assert_eq!(g.kills_total, 200);
+        assert_eq!(g.gems.len(), 200);
+        assert_eq!(g.beams.len(), Game::DEATH_RAY_BUDGET);
+        assert_eq!(g.particles.len(), Game::DEATH_PARTICLE_BUDGET);
+        assert_eq!(g.frost_fields.len(), MAX_FROST_FIELDS);
     }
 }

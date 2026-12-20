@@ -1,5 +1,12 @@
 # Prism Development Roadmap
 
+## December 2026 combat update
+
+- All modes have four stackable fusion weapons. The [recipe guide](../README.md#build-a-fusion) covers tiers, pairing effects and pinned drafts. Classic and Daily Momentum now add 16% speed per level. Rush keeps 12%.
+- Drone pincers, curling columns and rings with escape lanes respond to clear speed and remaining hull. Late Rush adds armored escorts and interceptors. Scripted pilots can profile the four-weapon build with `cargo test --release swarm_pilot -- --ignored --nocapture`.
+- The WebGL2 arena has animated planetary lighting, new enemy silhouettes and distinct attack effects. Reduced quality cuts the most expensive layers. Short kill bursts have a separate counter and sound from the sustained streak.
+- In human playtests, check time to first fusion, whether players discover the paired attacks, how often they change pins and whether the final minute of Rush still asks for movement. Compare touch and keyboard runs at similar ranks.
+
 ## December 2026 release
 
 - **Rift Rush** adds a three-minute alternative to Classic. Fifteen timed routes reward steering and dash timing. Sentinel, Hydra, and Void Prism each get a 30-second window. The Rush score table is separate from Classic and Daily.

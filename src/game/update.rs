@@ -16,6 +16,7 @@ impl Game {
         self.audio_kill_count = 0;
         self.audio_gem_count = 0;
         self.audio_event_bits = 0;
+        self.cascade_rays = 0;
         self.hit_stop_pulse = 0.0;
 
         if self.leveling_up || self.dead {
@@ -302,28 +303,7 @@ impl Game {
             self.update_obelisk(dt);
         }
 
-        // Spawn enemies (wave-based).
-        let enemy_cap = self.enemy_cap_for_wave();
-        self.update_rank_minibosses(dt, enemy_cap);
-        let boss_spawn_limited = self.boss.is_some() && self.enemies.len() >= BOSS_SPAWN_SOFT_CAP;
-        if !in_breather
-            && self.boss_breather_timer <= 0.0
-            && !boss_spawn_limited
-            && self.enemies.len() < enemy_cap
-        {
-            self.spawn_timer -= dt;
-            let mut spawned = 0;
-            while self.spawn_timer <= 0.0
-                && self.enemies.len() < enemy_cap
-                && !(self.boss.is_some() && self.enemies.len() >= BOSS_SPAWN_SOFT_CAP)
-                && spawned < self.max_spawns_per_frame()
-            {
-                self.spawn_wave_enemy();
-                let rate = self.spawn_rate_for_wave();
-                self.spawn_timer += rate;
-                spawned += 1;
-            }
-        }
+        self.spawn_directed_wave(dt, in_breather);
 
         // Enemy AI.
         let player_pos = self.player.pos;
@@ -336,6 +316,11 @@ impl Game {
         let mut gravity_wells: Vec<Vec2> = Vec::new();
         let mut weaver_links: Vec<(u32, Vec2)> = Vec::new();
         let player_vel_snap = self.player_vel;
+        // One predicted position per tick. Cap the lead during a phase dash.
+        let intercept = tangent_endpoint_on_globe(
+            player_pos,
+            (player_vel_snap * 0.30).clamp_length_max(125.0),
+        );
         for e in &mut self.enemies {
             if e.spawn_grace > 0.0 {
                 e.spawn_grace = (e.spawn_grace - dt).max(0.0);
@@ -356,6 +341,7 @@ impl Game {
                 1.0
             };
             match e.state {
+                EnemyState::Formation { bank } => swarms::steer(e, bank, intercept, dt * speed_mult),
                 EnemyState::Drifting => {
                     let to_player = nearest_globe_delta(e.pos, player_pos);
                     let dir = to_player.normalize_or_zero();
@@ -631,7 +617,7 @@ impl Game {
         // Spatial-grid O(N) soft separation so swarms flow like liquid geometry.
         self.rebuild_spatial_grid();
         self.separate_enemies(dt);
-        self.rebuild_spatial_grid();
+        self.ensure_spatial_grid();
 
         // Cap simultaneous VoidShell mortar zones so late-game Pulsar swarms stay readable.
         const MAX_VOID_SHELLS: usize = 12;
@@ -972,6 +958,7 @@ impl Game {
         }
 
         self.update_extra_weapons(dt);
+        self.update_fusions(dt);
         self.update_aim_trainer(dt, raw_dt, deadeye_was_active);
         // A sniper can land a lethal shot after the contact check, including
         // on the last frame of the score attack.
@@ -1010,10 +997,19 @@ impl Game {
                 (p, h.size * (1.0 + surge_tier_f * 0.08))
             })
             .collect();
+        // Project once for all auras. The 3D chord is a lower bound on arc
+        // length, even across a pole or seam. Reject distant pairs cheaply.
+        self.aura_normals.clear();
+        if !halo_snapshots.is_empty() || !self.frost_fields.is_empty() ||
+            !self.pulses.is_empty() || self.inventory.level(ShardKind::Interference) > 0 {
+            self.aura_normals.extend(self.enemies.iter().map(|e| globe_normal(e.pos)));
+        }
         let halo_dps = HALO_DPS * global_aura_dmg;
         for (hpos, hsize) in &halo_snapshots {
-            for e in &mut self.enemies {
-                if globe_distance(e.pos, *hpos) < hsize + e.radius {
+            let normal = globe_normal(*hpos);
+            for (e, n) in self.enemies.iter_mut().zip(&self.aura_normals) {
+                if n.distance_squared(normal) * GLOBE_RADIUS.powi(2) < (hsize + e.radius).powi(2)
+                    && globe_distance(e.pos, *hpos) < hsize + e.radius {
                     e.hp -= halo_dps * dt;
                     if frozen_orbit {
                         e.slow_timer = e.slow_timer.max(FROST_SLOW_DURATION);
@@ -1204,13 +1200,18 @@ impl Game {
                 PulseKind::Mine => gravity_pull.map(|pull| pull * 1.35),
                 PulseKind::DashBlast => None,
             };
-            for e in &mut self.enemies {
-                let d = globe_distance(e.pos, ppos);
+            let normal = globe_normal(ppos);
+            let pull_reach = if pulse_pull.is_some() { curr_r + pull_range_bonus } else { 0.0 };
+            for (e, n) in self.enemies.iter_mut().zip(&mut self.aura_normals) {
+                let limit = pull_reach.max(curr_r + ring_thickness + e.radius);
+                if n.distance_squared(normal) * GLOBE_RADIUS.powi(2) > limit.powi(2) { continue; }
+                let delta = nearest_globe_delta(e.pos, ppos);
+                let d = delta.length();
                 if let Some(pull) = pulse_pull {
                     if d > 1.0 && d < curr_r + pull_range_bonus {
                         let falloff = (1.0 - d / (curr_r + pull_range_bonus)).clamp(0.0, 1.0);
-                        let to_center = nearest_globe_delta(e.pos, ppos).normalize_or_zero();
-                        move_on_globe(&mut e.pos, to_center * pull * falloff * dt);
+                        move_on_globe(&mut e.pos, delta * (pull * falloff * dt / d));
+                        *n = globe_normal(e.pos);
                         pulse_pulled_enemy = true;
                     }
                 }
@@ -1258,8 +1259,10 @@ impl Game {
             f.life += dt;
         }
         for f in &self.frost_fields {
-            for e in &mut self.enemies {
-                if globe_distance(e.pos, f.pos) < f.radius + e.radius {
+            let normal = globe_normal(f.pos);
+            for (e, n) in self.enemies.iter_mut().zip(&self.aura_normals) {
+                if n.distance_squared(normal) * GLOBE_RADIUS.powi(2) < (f.radius + e.radius).powi(2)
+                    && globe_distance(e.pos, f.pos) < f.radius + e.radius {
                     e.slow_timer = e.slow_timer.max(FROST_SLOW_DURATION);
                 }
             }
@@ -1344,10 +1347,8 @@ impl Game {
                 );
             }
             cascade_depth += 1;
-            if cascade_depth >= CASCADE_MAX_DEPTH {
-                self.enemies.retain(|e| e.hp > 0.0);
-                break;
-            }
+            // Resolve the last generation for XP and kill credit. At the
+            // depth limit on_enemy_death no longer emits cascade rays.
         }
         let kills_this_frame = self.kills_total.saturating_sub(kills_before_frame);
         if kills_this_frame >= 6 {
@@ -1362,10 +1363,8 @@ impl Game {
             self.start_boss_death();
         }
 
-        if rush {
-            // Mass kills add shake once per enemy. Keep the next target readable.
-            self.shake_amount = self.shake_amount.min(12.0);
-        }
+        // Hundreds of simultaneous kills must leave the next target readable.
+        self.shake_amount = self.shake_amount.min(9.0);
         // Survival bonus (skipped once player chooses Endless Mode).
         if !self.endless_mode && self.time >= session_length && !self.dead {
             self.dead = true;
