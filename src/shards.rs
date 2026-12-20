@@ -12,6 +12,7 @@
 //!  - Extra weapon emitters (Arc, Minefield, Lance) — timer-driven in `src/game/weapons.rs`.
 //!  - Defensive effects (Barrier, Thorns) — handled in `src/game/combat.rs` and `src/game/update.rs`.
 
+#[cfg(test)]
 use crate::entities::Enemy;
 use crate::math::Rng;
 use glam::Vec2;
@@ -562,13 +563,23 @@ fn hue_to_rgb(h: f32) -> [f32; 3] {
     }
 }
 
-/// Build the full set of beams to fire this tick, given the player's position,
-/// a target direction, the world (for refraction homing), and the inventory.
+/// Reference path for testing the spatially indexed homing implementation.
+#[cfg(test)]
 pub fn compose_salvo(
     player_pos: Vec2,
     target: Vec2,
     enemies: &[Enemy],
     inventory: &Inventory,
+) -> Vec<BeamRequest> {
+    compose_salvo_tracking(player_pos, target, inventory, |pos| nearest_enemy_pos(pos, enemies))
+}
+
+/// Compose one salvo. Only refracted beams query the target index.
+pub fn compose_salvo_tracking(
+    player_pos: Vec2,
+    target: Vec2,
+    inventory: &Inventory,
+    nearest: impl Fn(Vec2) -> Option<Vec2>,
 ) -> Vec<BeamRequest> {
     let base_dir = (target - player_pos).normalize_or_zero();
     if base_dir.length_squared() < 1e-4 {
@@ -653,9 +664,12 @@ pub fn compose_salvo(
     // Stage 4: curve-fit each straight beam into a homing polyline.
     // Synergy: TRACKING ECHO (Refract+Echo 3+) — double homing blend.
     let homing_boost = inventory.has_synergy(ShardKind::Refract, ShardKind::Echo);
-    beams = apply_refract(
-        &beams,
-        enemies,
+    // Chromatic can triple the fan. Avoid homing and allocating polylines
+    // for beams that would only be discarded by the final salvo cap.
+    beams.truncate(MAX_SALVO_BEAMS);
+    apply_refract(
+        &mut beams,
+        nearest,
         inventory.level(ShardKind::Refract),
         homing_boost,
     );
@@ -798,22 +812,20 @@ fn apply_chromatic(beams: &mut Vec<BeamRequest>, level: u8) {
 }
 
 fn apply_refract(
-    beams: &[BeamRequest],
-    enemies: &[Enemy],
+    beams: &mut [BeamRequest],
+    nearest: impl Fn(Vec2) -> Option<Vec2>,
     level: u8,
     homing_boost: bool,
-) -> Vec<BeamRequest> {
+) {
     if level == 0 {
-        return beams.to_vec();
+        return;
     }
     let segments = level as usize * 2; // 2, 4, 6, 8, 10, 12
     let blend = if homing_boost { 0.65 } else { 0.35 };
-    let mut out = Vec::with_capacity(beams.len());
     for b in beams {
         let delta = b.end - b.start;
         let full_len = delta.length();
         if full_len < 1.0 {
-            out.push(b.clone());
             continue;
         }
         let seg_len = full_len / segments as f32;
@@ -822,7 +834,7 @@ fn apply_refract(
         let mut waypoints = Vec::with_capacity(segments.saturating_sub(1));
         for seg_idx in 0..segments {
             // Bias direction toward nearest living enemy from the current head.
-            if let Some(nearest) = nearest_enemy_pos(pos, enemies) {
+            if let Some(nearest) = nearest(pos) {
                 let to_enemy = (nearest - pos).normalize_or_zero();
                 if to_enemy.length_squared() > 0.0 {
                     let mixed = dir * (1.0 - blend) + to_enemy * blend;
@@ -836,19 +848,12 @@ fn apply_refract(
                 waypoints.push(pos);
             }
         }
-        out.push(BeamRequest {
-            start: b.start,
-            end: pos,
-            waypoints,
-            thickness: b.thickness,
-            damage: b.damage,
-            color: b.color,
-            band: b.band,
-        });
+        b.end = pos;
+        b.waypoints = waypoints;
     }
-    out
 }
 
+#[cfg(test)]
 fn nearest_enemy_pos(from: Vec2, enemies: &[Enemy]) -> Option<Vec2> {
     enemies
         .iter()

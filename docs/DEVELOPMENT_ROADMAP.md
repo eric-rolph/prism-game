@@ -1,5 +1,12 @@
 # Prism Development Roadmap
 
+## December 2026 final stand
+
+- The [pressure curve](../README.md#survive-the-final-stand) now extends to the survival timer even after a Void Prism kill. Later formations overlap, armored interceptors lead the pilot and lane attacks punish stationary builds. Multikills no longer slow down the final waves.
+- Squads use an instanced WebGL point pass. Adaptive wing detail preserves squad leaders and collision volumes across graphics settings. The run report records peak foe and sprite counts separately.
+- The simulation reuses spatial queries and projected coordinates across beam segments. Secondary diffraction rays have a per-tick budget. Siphon now caps the entire volley and Afterburner has a rearm interval.
+- The [profiling guide](../README.md#measure-the-fleet) covers three repeatable scenarios. For human playtests, compare survival time, crossfire readability and late frame pacing on phone hardware and integrated GPUs. The rendering benchmark alone cannot predict frame rate during combat.
+
 ## December 2026 ascensions
 
 - Six seeded rules change how movement, kills and pickups feed combat. The [run guide](../README.md#find-your-runs-rule) explains how to trigger each one.

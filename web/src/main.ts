@@ -4,9 +4,11 @@
 import { coreIcon, Mode, MODES, setupDialogs, starfield, syncLobbySettings } from './lobby.js';
 import { createFusions, fusionReward, fusionSummary } from './fusions.js';
 import { ANOMALIES, FAMILIES, describeTreasure, treasureCard, treasureNames, treasureSummary } from './treasures.js';
+import { drawCrossfire } from './crossfire.js';
 import { drawBossChallenge } from './bossChallenge.js';
 import { RiftOverlay } from './rifts.js';
 import init, { Game } from '../wasm/prism.js';
+import { Flights, SQUAD_STRIDE } from './fleet.js';
 import { Renderer, VisualQuality } from './renderer.js';
 import { Input } from './input.js';
 import { AudioManager } from './audio.js';
@@ -106,7 +108,7 @@ const SHARDS: ShardMeta[] = [
   { name: 'HALO',         color: '#f5f5bc', rarity: 'rare',      desc: 'Orbital crystal beads slice on contact',     mouseTip: 'Surge spins Halos up to 2.4× faster & widens orbit',      synergies: ['FROST → FROZEN ORBIT', 'MOMENTUM → EVENT HORIZON'] },
   { name: 'CASCADE',      color: '#ff6f91', rarity: 'legendary', desc: 'Kills fork into chain-reaction rays',        mouseTip: 'Ghost Duel wins detonate a full chain starburst',         synergies: ['SPLIT → CHAIN REACTION', 'THORNS → MARTYRDOM'] },
   { name: 'INTERFERENCE', color: '#9a9dff', rarity: 'legendary', desc: 'Standing-wave rings ripple outward',         mouseTip: 'Surge accelerates waves & emits ring from Ghost kills',   synergies: ['BARRIER → RESONANCE', 'MAGNET → GRAVITY WELL', 'MINEFIELD → SEISMIC FIELD'] },
-  { name: 'SIPHON',       color: '#a3ffdb', rarity: 'common',    desc: 'Beams siphon hull health on hit',            mouseTip: 'Every aim hit & Ghost kill siphons instant Hull HP',      synergies: ['THORNS → BLOOD PACT'] },
+  { name: 'SIPHON',       color: '#a3ffdb', rarity: 'common',    desc: 'Beam hits restore up to 8 hull per volley',            mouseTip: 'Every aim hit & Ghost kill siphons instant Hull HP',      synergies: ['THORNS → BLOOD PACT'] },
   { name: 'FROST',        color: '#b3e5fc', rarity: 'common',    desc: 'Cryo-chill enemies slowed by beams',         mouseTip: 'Slows Ghosts + aim hits unleash Cryo Nova frost fields',  synergies: ['HALO → FROZEN ORBIT', 'SPLIT → BLIZZARD'] },
   { name: 'BARRIER',      color: '#64b5f6', rarity: 'common',    desc: 'Regenerating shield absorbs + burns',        mouseTip: 'Aim hits recharge Shield instantly + Surge boosts regen', synergies: ['INTERFERENCE → RESONANCE'] },
   { name: 'THORNS',       color: '#ef5350', rarity: 'rare',      desc: 'Hull damage triggers retaliatory rays',      mouseTip: 'Ghost Duel wins fire radial retaliatory crystal darts',   synergies: ['SIPHON → BLOOD PACT', 'CASCADE → MARTYRDOM'] },
@@ -155,7 +157,7 @@ interface StoredRunSummary {
   rerolls?: number;
   aimTier?: number;
   aimDrills?: number;
-  maxObserved?: { enemies: number; circles: number; beams: number };
+  maxObserved?: { enemies: number; circles: number; beams: number; sprites?: number };
   synergies: string[];
   evolutions?: string[];
   topShards: StoredShard[];
@@ -661,6 +663,7 @@ async function main(): Promise<void> {
   let hitStopTimer = 0;
   let lastRunTelemetryText = '';
 
+  const flights: Flights = { data: new Float32Array(0), count: 0, width: 1 };
   let circlesPtr = -1;
   let circlesLen = 0;
   let circlesView: Float32Array = new Float32Array(0);
@@ -675,6 +678,9 @@ async function main(): Promise<void> {
   let aimTargetsView: Float32Array = new Float32Array(0);
 
   const resetWasmViews = (): void => {
+    renderer.resetStats();
+    flights.count = 0;
+    flights.data = new Float32Array(0);
     circlesPtr = -1; circlesLen = 0; circlesView = new Float32Array(0);
     beamsPtr = -1; beamsLen = 0; beamsView = new Float32Array(0);
     popupsPtr = -1; popupsLen = 0; popupsView = new Float32Array(0);
@@ -682,6 +688,15 @@ async function main(): Promise<void> {
   };
 
   const refreshBuffers = (): void => {
+    const ptr = game.squads_ptr();
+    flights.count = game.squads_len();
+    flights.width = game.squad_width();
+    const len = flights.count * SQUAD_STRIDE;
+    if (flights.data.buffer !== memory.buffer || flights.data.byteOffset !== ptr || flights.data.length < len) {
+      // Hold a view across changing squad counts. bufferData reads just the
+      // active prefix. Rebind after Vec relocation or WASM memory growth.
+      flights.data = new Float32Array(memory.buffer, ptr, Math.min(Math.max(128, len * 2), (memory.buffer.byteLength - ptr) >>> 2));
+    }
     const cPtr = game.circles_ptr();
     const cLen = game.circles_len();
     if (cPtr !== circlesPtr || cLen !== circlesLen || circlesView.buffer !== memory.buffer) {
@@ -724,7 +739,7 @@ async function main(): Promise<void> {
   let lastDashReady = false;
   let lastDashDistPx = -1;
   let lastTimerStr = '';
-  let lastWave = -1;
+  let lastWaveLabel = '';
   let lastBossActive = false;
   let lastBossKind = -2;
   let lastBossPct = -1;
@@ -745,7 +760,7 @@ async function main(): Promise<void> {
     lastRank = -1; lastKills = -1; lastScore = -1;
     lastXpPct = -1; lastXp = -1; lastXpNeeded = -1;
     lastHp = -1; lastMaxHp = -1; lastHpPct = -1;
-    lastDashReady = false; lastDashDistPx = -1; lastTimerStr = ''; lastWave = -1;
+    lastDashReady = false; lastDashDistPx = -1; lastTimerStr = ''; lastWaveLabel = '';
     lastBossActive = false; lastBossKind = -2; lastBossPct = -1;
     lastStreak = -1; lastEndless = false;
     lastPipLevels.fill(-1);
@@ -883,6 +898,7 @@ async function main(): Promise<void> {
         `<span>${MODES[mode].name} · ${escapeHtml(PRISM_CORES[game.prism_core()]?.name ?? 'PRISM CORE')} · #${game.seed()}</span>` +
         `<span>${formatCompact(dps)} DPS · PEAK ×${game.peak_kill_streak()}</span>` +
       `</div>` +
+      `<div style="color:#ffaf9b;margin-bottom:8px">Pressure ${Math.floor(game.pressure()*100)}% · Move out of the red lanes or dash when the dotted lines meet.</div>` +
       treasureSummary(game, true) + fusionSummary(game) + shardBars + synLine + evoLine + aimLine +
       `<div class="pause-perks">${OPTICAL_PERKS.map((perk, i) =>
         `<span style="color:${game.optical_stacks() >= [3, 7, 12, 20][i]! ? perk.color : '#8396b8'}">${[3, 7, 12, 20][i]} · ${escapeHtml(perk.name)}</span>`,
@@ -1273,6 +1289,7 @@ async function main(): Promise<void> {
       maxObserved: {
         enemies: game.max_enemies_observed(),
         circles: game.max_circles_observed(),
+        sprites: renderer.peakSprites,
         beams: game.max_beams_observed(),
       },
       synergies: activeSynergies,
@@ -1333,6 +1350,7 @@ async function main(): Promise<void> {
         (aimShots > 0 || game.aim_drills_completed() > 0
           ? `<div class="dossier-row"><span class="dossier-label">AIM MASTERY</span><span class="dossier-val" style="color:#ffd95e">TIER ${game.aim_tier()} · ${aimAcc}% ACC · PEAK ×${game.peak_aim_combo()}</span></div>`
           : '') +
+        `<div class="dossier-row"><span class="dossier-label">PEAK LOAD</span><span class="dossier-val">${game.max_enemies_observed().toLocaleString()} FOES · ${renderer.peakSprites.toLocaleString()} SPRITES</span></div>` +
         (deathCause ? `<div class="dossier-row"><span class="dossier-label">FINAL BLOW</span><span class="dossier-val" style="color:#ff6b8b">${escapeHtml(deathCause)}</span></div>` : '') +
         `<div class="best-run-panel"><div class="recap-section-title" style="margin-bottom:4px">${!storageOk ? 'SCORE NOT SAVED' : isNewBest ? '★ NEW PERSONAL BEST' : rush ? 'RIFT RUSH RECORDS' : '15 MIN RECORDS'}</div>${lbHtml}</div>` +
       `</div>`;
@@ -1378,6 +1396,7 @@ async function main(): Promise<void> {
       `PRISM ${MODES[mode].name} ${victory ? 'VICTORY' : 'RUN'} | ${playerCallsign} (${coreName}) | Seed #${game.seed()}${mode === 'daily' ? ` (Daily ${daily.dateLabel})` : ''}\n` +
       `Score: ${game.score()} | Time: ${timeStr} | Rank: ${game.rank()} | Kills: ${game.kills_total()} (Peak ×${peakStreak})\n` +
       `Build · ${[summary.loadout!.rule,...summary.loadout!.branches,...summary.loadout!.artifacts].join(' / ')}\n` +
+      `Peak foes: ${game.max_enemies_observed()} | Peak sprites: ${renderer.peakSprites}\n` +
       `Avg DPS: ${Math.round(avgDps)} | Bosses: ${bossKills} | ${rush ? `Links: ${game.rush_links()}` : `Obelisks: ${obelisksCap}`} | Ghost Duels: ${duelsWon} (${opticalStacks} Optical Stacks)\n` +
       `Aim Tier: ${game.aim_tier()} (${aimAcc}% acc, Peak ×${game.peak_aim_combo()}) | Shards: ${shardText || 'none'}`;
   };
@@ -1601,6 +1620,7 @@ async function main(): Promise<void> {
     game.set_dash_input(dashPressed);
     game.set_overdrive_input(overdrivePressed);
     game.set_aim_input(aim.offsetX, aim.offsetY, aim.active || input.usingTouch(), aim.clicked && !modalShown && !deathShown, aim.held && !modalShown && !deathShown);
+    if (!modalShown && !deathShown) renderer.sampleFrame(rawDt);
     game.update(simDt);
     // Refresh WASM typed-array views immediately after update() so aimTargetsView
     // and all render buffers reflect any Vec reallocation or memory growth.
@@ -1611,7 +1631,7 @@ async function main(): Promise<void> {
 
     let totalShardLevels = 0;
     for (let i = 0; i < SHARDS.length; i++) totalShardLevels += game.inventory_level(i);
-    const intensity = Math.min(1.0, totalShardLevels / 40.0);
+    const intensity = Math.min(1.0, totalShardLevels / 65.0 + game.pressure() * .48);
     const bossActive = game.boss_active();
     const eventBits = game.audio_event_bits();
     if (game.is_rush()) rifts.update(game, eventBits, input.usingTouch(), padNow);
@@ -1654,7 +1674,7 @@ async function main(): Promise<void> {
       const curHp = game.hp();
       const curMaxHp = game.max_hp();
       const musicLowHp = curMaxHp > 0 ? Math.max(0, (0.35 - curHp / curMaxHp) / 0.35) : 0;
-      const enemyDensity = Math.min(1, game.enemy_count() / 110);
+      const enemyDensity = Math.min(1, game.pressure() * .66 + game.enemy_count() / 480);
       const burst = overlay.tallyKills(game.kills_total(), rawDt, renderer.getQuality() === 'reduced');
       if (burst) audio.playKillBurst(burst);
       audio.tick(
@@ -1884,7 +1904,15 @@ async function main(): Promise<void> {
     const timerStr = formatTime(game.is_rush() ? Math.ceil(Math.max(0, 180 - game.timer())) : game.timer());
     if (timerStr !== lastTimerStr) { timerEl.textContent = timerStr; lastTimerStr = timerStr; }
     const wave = game.wave();
-    if (wave !== lastWave) { waveLabelEl.textContent = game.is_rush() ? 'RIFT RUSH' : `WAVE ${wave + 1}`; lastWave = wave; }
+    const warning = game.salvo_count() > 0;
+    const finalWave = !game.is_endless() && game.pressure() >= .93333;
+    const label = warning ? 'DODGE RED' : finalWave ? 'FINAL STAND' :
+      game.is_rush() ? 'RIFT RUSH' : `WAVE ${wave + 1}`;
+    if (label !== lastWaveLabel) {
+      waveLabelEl.textContent = label;
+      waveLabelEl.classList.toggle('danger', warning || finalWave);
+      lastWaveLabel = label;
+    }
     const endlessNow = game.is_endless();
     if (endlessNow !== lastEndless) { endlessBadgeEl.classList.toggle('shown', endlessNow); lastEndless = endlessNow; }
 
@@ -1965,6 +1993,7 @@ async function main(): Promise<void> {
         game.cam_east_x(), game.cam_east_y(), game.cam_east_z(),
         game.cam_north_x(), game.cam_north_y(), game.cam_north_z(),
       ],
+      flights,
     );
 
     overlay.ingestPopups(popupsView, popupsLen);
@@ -2000,12 +2029,13 @@ async function main(): Promise<void> {
       },
     );
 
+    if (warning) drawCrossfire(overlayCanvas, game, viewW, viewH, shakeX, shakeY, renderer.getQuality() === 'reduced');
     drawBossChallenge(overlayCanvas, game, viewW, viewH, shakeX, shakeY, renderer.getQuality() === 'reduced');
 
     fpsFrames++;
     if (now - fpsLast > 500) {
       const fps = (fpsFrames * 1000) / (now - fpsLast);
-      statusEl.textContent = `${fps.toFixed(0)} fps · ${game.enemy_count()}e ${circlesLen}s ${beamsLen}b`;
+      statusEl.textContent = `${fps.toFixed(0)} fps · ${game.enemy_count()} foes · ${renderer.spriteCount.toLocaleString()} sprites`;
       if (audio.isInitialized() && !audio.isMusicMuted()) {
         sysBarLeftEl.textContent = `♪ ${audio.getNowPlaying()}`;
       }

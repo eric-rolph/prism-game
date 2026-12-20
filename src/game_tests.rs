@@ -382,7 +382,7 @@ fn boss_milestones_spawn_in_order() {
 }
 
 #[test]
-fn killing_the_void_prism_ends_the_run_in_victory() {
+fn killing_the_void_prism_rewards_the_player_but_does_not_skip_the_finale() {
     let mut g = new_game(11);
     god_mode(&mut g);
     g.time = VOID_PRISM_SPAWN_TIME;
@@ -408,11 +408,9 @@ fn killing_the_void_prism_ends_the_run_in_victory() {
         g.set_input(dir.x * 0.3, dir.y * 0.3);
         g.update(DT);
     }
-    assert!(g.is_dead(), "run must end when the Void Prism dies");
-    assert!(
-        g.is_victory(),
-        "killing the final boss must count as a victory"
-    );
+    assert!(g.void_cleared);
+    assert!(!g.is_dead() && !g.is_victory());
+    assert!(g.compute_score() >= 1000);
     assert_eq!(g.boss_kills, 1);
 }
 

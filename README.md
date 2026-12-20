@@ -29,6 +29,18 @@ Rush gives you 15 chances to link a route. Sentinel, Hydra, and Void Prism arriv
 
 **Records** keeps five local scores for Rush and five for Classic and Daily together. Retry a saved seed with the original core. Previous daily seeds open in Classic. Rush uses the ghost roster for opponents and keeps its scores and duel results local.
 
+## Survive the final stand
+
+[![An evolved build cutting through converging formations six seconds before the end of Rift Rush](docs/final-stand.jpg)](https://prism.ericrolph.workers.dev/)
+
+Squads arrive more frequently as the clock advances. The gold interceptors bank toward your path, so change direction after they commit. Crowd control gives you room to dodge when the next ranks overlap. Pause to check the current pressure.
+
+Watch the **red lanes**. Leave the shaded area before the dotted lines meet or phase dash at impact. The first shot covers one lane. Later volleys add a crossing shot and a third that aims ahead of your movement. A volley can hit only once. Boss seals suspend this attack.
+
+In Classic and Daily, breaking the Void Prism gives you a relic and 500 extra points. You still have to survive until **15:00** to win and unlock Endless. Endless keeps increasing the pressure for another five minutes. Rush ends at **3:00**.
+
+**Siphon** repairs up to eight hull per volley. **Afterburner** needs 1.6 seconds to recharge after a dash reset. Gates still reset your dash immediately.
+
 ## Find your run's rule
 
 Fresh Rush and Classic runs shuffle through six rules before repeating while the page stays open. Daily and saved seeds keep their rule. Check the meter under your hull or pause to read the effect.
@@ -99,7 +111,7 @@ Each boss has a different pattern. When the countdown ends, be inside a mint rin
    - `7:30` **The Mirror Sovereign** (telegraphing sniper clone boss — counter-snipe its mirror lock!)
    - `10:00` **Chromatic Hydra** (multi-headed radial barrage titan)
    - `12:30` **The Chrono Eclipse** (orbiting Lunar Prisms — snipe prisms to halt time-freeze rings)
-   - `14:00` **Void Prism — Apex Finale** (3-phase grand encounter unlocking **Endless Overdrive**)
+   - `14:00` **Void Prism — Apex Finale** (defeat it for a relic, then hold out until 15:00)
    - Every boss and captured **Golden Prism Obelisk** drops a **Relic Chest** (`+2` shard levels + full hull heal + Reroll + Banish).
 2. **4 Playable Prism Cores + 13 Tactical Enemy Archetypes:**
    - Choose *Sniper Lens*, *Phase Blade*, *Refraction Nova*, or *Resonance Conduit* on launch.
@@ -138,6 +150,16 @@ Stars drift across a nebula that changes color as the run heats up. Each enemy f
 - **Anti-Whiteout Chroma-Preserving Thin-Film Tone Mapping:** Replaces blinding additive whiteouts in 1,600-beam late-game storms with dynamic per-beam density attenuation (`u_beam_density`) and thin-film optical interference fringes so dense overlaps refract into vivid jewel filaments.
 - **4-Level Dual Kawase HDR Bloom Pyramid** (`1/2 → 1/4 → 1/8 → 1/16` down + 8-tap additive tent up) + temporal persistence + WebGL context loss/restore recovery.
 - **GPU Faceted Geometric SDFs:** Spinning 6-faceted rainbow player prism, diamond gems, beveled crystal hexes, sharp chevron drones, 8-point starburst elites/bosses, and hollow chromatic wave rings over an anti-aliased sapphire Fresnel globe and procedural starfield.
+
+## Measure the fleet
+
+The HUD and run report count **foes** and **sprites** separately. A squad has one movement path, health pool and collision volume. The renderer expands a 32-byte squad record into a leader and wing ships with a single instanced point draw for the whole fleet. The fleet budget allows up to 320,000 ship and debris sprites per frame. Other effects add to the displayed sprite count. Beams are tracked separately.
+
+The renderer reduces wing detail if frame rate stays low, then restores it as frame rate recovers. Graphics quality also changes the number of wing ships. The simulation and hit areas stay the same across graphics settings.
+
+- With the development server running, open [the fleet benchmark](http://localhost:5173/bench/fleet.html). It renders a fixed 1440 × 810 scene at four densities. Times are medians of five 12-frame batches including readback, excluding game logic and HUD.
+- Run `cargo test --release crowded_arena -- --ignored --nocapture` for CPU update and draw-buffer timings with 2,048 high-health squads and a heavy beam build.
+- Run `cargo test --release swarm_finale_profile -- --ignored --nocapture` to compare stationary and moving builds during the last ten seconds of Rush.
 
 ## Local Development
 

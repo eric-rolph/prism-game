@@ -50,6 +50,7 @@ pub(super) struct Loot {
     traded: u8,
     phoenix_spent: bool,
     dash_kills: u32,
+    afterburner_ready: f32,
     gems: u32,
     salvos: u32,
     frost_timer: f32,

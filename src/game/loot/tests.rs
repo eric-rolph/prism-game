@@ -220,3 +220,25 @@ fn offensive_artifacts_fire_real_salvos_and_consume_incoming_fire() {
     assert!(g.beams.len() >= count + 3);
     assert!(g.enemies[0].hp < 1e7);
 }
+
+#[test]
+fn afterburner_cannot_chain_invulnerable_dashes_through_a_single_swarm() {
+    let mut g = game(82);
+    have(&mut g, Afterburner);
+    g.player.dash_cooldown = 2.0;
+    for _ in 0..25 {
+        g.artifact_kill(Vec2::ZERO);
+    }
+    assert_eq!(g.player.dash_cooldown, 0.0);
+    g.player.dash_cooldown = 2.0;
+    g.time += 0.6;
+    for _ in 0..1000 {
+        g.artifact_kill(Vec2::ZERO);
+    }
+    assert_eq!(g.player.dash_cooldown, 2.0);
+    g.time += 1.1;
+    for _ in 0..25 {
+        g.artifact_kill(Vec2::ZERO);
+    }
+    assert_eq!(g.player.dash_cooldown, 0.0);
+}

@@ -42,11 +42,14 @@ impl Game {
     }
 
     pub(in crate::game) fn artifact_kill(&mut self, pos: Vec2) {
-        if self.has_artifact(Afterburner) {
+        // Longer than the airborne part of a phase dash. Route and seal
+        // rewards remain independent, even on consecutive gate pickups.
+        if self.has_artifact(Afterburner) && self.time >= self.loot.afterburner_ready {
             self.loot.dash_kills += 1;
             if self.loot.dash_kills >= 25 {
                 self.player.dash_cooldown = 0.0;
                 self.loot.dash_kills = 0;
+                self.loot.afterburner_ready = self.time + 1.6;
             }
         }
         if self.has_artifact(StolenHour) {

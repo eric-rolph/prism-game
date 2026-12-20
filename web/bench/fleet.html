@@ -1,0 +1,61 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>Prism fleet throughput</title>
+<style>
+  body{color:#cfe8ff;background:#071323;font:15px/1.45 system-ui;margin:2%}
+  canvas{width:min(100%,1440px);height:auto;display:block}
+</style>
+<h1>Fleet throughput</h1>
+<p>Fixed 1440 × 810 scene on High. Includes the starfield, HDR passes and bloom. Excludes simulation, HUD and frame pacing.</p>
+<pre id="report">Warming up…</pre>
+<canvas width="1440" height="810"></canvas>
+<script type="module">
+  import { Renderer } from '../src/renderer.ts';
+  import { MAX_WING, SQUAD_STRIDE } from '../src/fleet.ts';
+
+  const canvas = document.querySelector('canvas');
+  const output = document.querySelector('#report');
+  const renderer = new Renderer(canvas);
+  const gl = canvas.getContext('webgl2');
+  const w = canvas.width, h = canvas.height;
+  const pixel = new Uint8Array(4);
+  const empty = new Float32Array(0);
+  const params = {intensity:1, screenFlash:0, damageFlash:0, lowHp:0, bossMood:0, core:0, elapsed:121};
+  function measure(count) {
+    const data = new Float32Array(count*SQUAD_STRIDE);
+    const columns = Math.ceil(Math.sqrt(count*w/h));
+    const rows = Math.ceil(count/columns);
+    for (let i=0; i<count; ++i) {
+      const x = ((i%columns+.5)/columns-.5)*w;
+      const y = ((Math.floor(i/columns)+.5)/rows-.5)*h;
+      const angle = Math.atan2(-y,-x);
+      data.set([x,y,11,1,Math.cos(angle),Math.sin(angle),i%4,i*.1],i*SQUAD_STRIDE);
+    }
+    const squads = {count, data, width:MAX_WING};
+    const draw = () => {
+      params.elapsed += 1/60;
+      renderer.render(w,h,w,h,[0,0],empty,0,empty,0,[0,0],params.elapsed,1200,params,undefined,squads);
+    };
+    const drain = () => gl.readPixels(w/2,h/2,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+    for (let i=0; i<8; ++i) draw();
+    drain();
+    const samples = [];
+    for (let k=0; k<5; ++k) {
+      const start = performance.now();
+      for (let i=0; i<12; ++i) draw();
+      drain();
+      samples.push((performance.now()-start)/12);
+    }
+    if (gl.getError() !== gl.NO_ERROR || renderer.spriteCount !== count*MAX_WING)
+      throw new Error('Unexpected sprite count or GL error');
+    return renderer.spriteCount.toLocaleString()+' sprites    '+data.byteLength.toLocaleString()+' bytes/frame    '+samples.sort((a,b)=>a-b)[2].toFixed(2)+' ms/frame';
+  }
+  const results = [];
+  for (const count of [0,625,1250,2000]) {
+    await new Promise(requestAnimationFrame);
+    results.push(measure(count));
+    output.textContent = results.join('\n');
+  }
+  document.title = 'Complete';
+</script>

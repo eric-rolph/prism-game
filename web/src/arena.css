@@ -18,6 +18,13 @@
 #boss-hud { top: 80px; width: min(370px,40vw); }
 #boss-name { letter-spacing: 2px; font-size: 11px; }
 #hud.rush #wave-label { color: #72ffda; letter-spacing: 3px; }
+#hud #wave-label.danger {
+  white-space: nowrap;
+  color: #ff897a;
+  text-shadow: 0 1px 4px #090217, 0 0 10px #ff4725;
+  font-weight: 700;
+  letter-spacing: 1.6px;
+}
 #hp-bar, #dash-bar, #xp-wrap { background: #c3dcff26; }
 #vitals { width: 218px; gap: 9px; }
 #aim-hud.shown { width: 100%; margin-top: 3px; padding: 7px 9px; gap: 6px; }
@@ -53,6 +60,11 @@
 #death-screen { align-items: safe center; }
 #death-panel { max-width: 100%; }
 @media (max-width: 800px), (max-height: 550px) {
+  /* Keep digits and lane warnings readable under bright waves of hit flashes. */
+  #hud {
+    background: linear-gradient(to bottom, #060b20c4 0, #060b2066 9%, transparent 19%, transparent 86%, #060b20c9 100%);
+  }
+  #hud #wave-label.danger { text-shadow: 0 1px 3px #000, 0 0 6px #000; color: #ffab93; }
   #sys-bar { justify-content: flex-end; height: 43px; padding-inline: 8px; }
   #sys-bar-left, #sys-music-btn, #sys-mute-btn, #status, #synergies-section, #shards-tray, #aim-hud-sub, #aim-hud-top, #rank-label { display: none; }
   #sys-pause-btn { font-size: 0; width: 38px; height: 36px; border-radius: 5px; clip-path: none; }

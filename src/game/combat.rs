@@ -3,7 +3,68 @@
 
 use super::*;
 
+#[cfg(test)]
+mod throughput;
+
+#[derive(Default)]
+pub(super) struct BeamScratch {
+    candidates: Vec<usize>,
+    impacts: Vec<Vec2>,
+    ray_hits: Vec<u32>,
+    ray_stamp: u32,
+    diffracted: usize,
+    popup_cursor: usize,
+    echo_grid: Option<Box<SpatialGrid>>,
+}
+
+/// Group nearby spokes in one disk query. The player log-map stretches
+/// transverse distances by θ/sin θ. Inflate the broadphase by its maximum
+/// over the disk so flank effects still hit accurately near either pole.
+pub(super) fn visit_disk(
+    grid: &SpatialGrid,
+    player: Vec2,
+    origin: Vec2,
+    reach: f32,
+    mut visit: impl FnMut(usize, Vec2),
+) {
+    let frame = GlobeFrame::from_pos(origin);
+    let pad = crate::spatial::QUERY_ENTITY_PAD;
+    let distance = reach + pad;
+    let centered = player == origin;
+    let center = if centered { Vec2::ZERO } else { nearest_globe_delta(player, origin) };
+    let theta = (center.length() + distance) / GLOBE_RADIUS;
+    let extent = if centered {
+        distance
+    } else if theta >= std::f32::consts::PI {
+        std::f32::consts::TAU * GLOBE_RADIUS
+    } else {
+        distance * theta / theta.sin()
+    };
+    let bounds = Vec2::splat(extent);
+    grid.query_aabb(center - bounds, center + bounds, |i| {
+        if centered {
+            let p = grid.local_pos(i);
+            if p.length_squared() <= distance * distance { visit(i, p); }
+        } else {
+            let n = grid.normal(i);
+            // The chord is a conservative lower bound on arc length.
+            if n.distance_squared(frame.normal) * GLOBE_RADIUS.powi(2) <= distance * distance {
+                visit(i, frame.delta_to_normal(n));
+            }
+        }
+    });
+}
+
 impl Game {
+    // A single volley can hit the same packed front hundreds of times.
+    // Limit only the secondary spokes, leaving all original hits intact.
+    const DIFFRACT_RAY_BUDGET: usize = 960;
+
+    pub(super) fn reset_beam_budget(&mut self) {
+        self.beam_scratch.diffracted = 0;
+        self.beam_scratch.popup_cursor = 0;
+    }
+
     pub(super) const DEATH_PARTICLE_BUDGET: usize = 540;
     const DEATH_RAY_BUDGET: usize = 72;
 
@@ -18,18 +79,31 @@ impl Game {
     }
 
     pub(super) fn push_popup(&mut self, world_pos: Vec2, value: f32, kind: f32) {
+        Self::queue_popup(&mut self.raw_popups, &mut self.beam_scratch.popup_cursor, world_pos, value, kind);
+    }
+
+    fn queue_popup(
+        popups: &mut Vec<(Vec2, f32, f32)>,
+        cursor: &mut usize,
+        world_pos: Vec2,
+        value: f32,
+        kind: f32,
+    ) {
         if value < 1.0 {
             return;
         }
-        if self.raw_popups.len() < MAX_POPUPS_PER_FRAME {
-            self.raw_popups.push((world_pos, value, kind));
+        if popups.len() < MAX_POPUPS_PER_FRAME {
+            popups.push((world_pos, value, kind));
         } else if kind > POPUP_NORMAL {
-            if let Some(slot) = self
-                .raw_popups
-                .iter_mut()
-                .find(|p| p.2 <= POPUP_NORMAL)
-            {
-                *slot = (world_pos, value, kind);
+            // The list only grows and replacements always raise priority.
+            // Walk each slot at most once, even under thousands of crits.
+            while *cursor < popups.len() {
+                let slot = &mut popups[*cursor];
+                *cursor += 1;
+                if slot.2 <= POPUP_NORMAL {
+                    *slot = (world_pos, value, kind);
+                    break;
+                }
             }
         }
     }
@@ -46,25 +120,18 @@ impl Game {
         self.ensure_spatial_grid();
         let mut hits = 0;
         let mut any_moved = false;
-        let origin_local = nearest_globe_delta(self.player.pos, origin);
-        let mut candidates: Vec<usize> = Vec::new();
-        self.spatial.query_circle(origin_local, radius, |idx| {
-            if idx < self.enemies.len() {
-                candidates.push(idx);
-            }
-        });
-        for idx in candidates {
+        visit_disk(&self.spatial, self.player.pos, origin, radius, |idx, delta| {
             let e = &mut self.enemies[idx];
             if e.hp <= 0.0 {
-                continue;
+                return;
             }
-            let d = globe_distance(e.pos, origin);
+            let d = delta.length();
             if d <= radius + e.radius {
                 let falloff = (1.0 - d / radius.max(1.0)).clamp(0.0, 1.0);
                 let dealt = damage * (0.45 + 0.55 * falloff);
                 e.hp -= dealt;
-                if impulse.abs() > 0.0 && d > 1.0 {
-                    let away = nearest_globe_delta(origin, e.pos).normalize_or_zero();
+                if impulse.abs() > 0.0 && d > 1.0 && falloff > 0.0 {
+                    let away = delta / d;
                     let dir = if impulse >= 0.0 { away } else { -away };
                     move_on_globe(&mut e.pos, dir * impulse.abs() * falloff);
                     any_moved = true;
@@ -75,12 +142,15 @@ impl Game {
                 let epos = e.pos;
                 self.total_damage_dealt += dealt;
                 self.hit_flash_positions.push(epos);
-                self.push_popup(epos, dealt, if dealt >= 95.0 { POPUP_CRIT } else { POPUP_NORMAL });
+                Self::queue_popup(
+                    &mut self.raw_popups, &mut self.beam_scratch.popup_cursor, epos, dealt,
+                    if dealt >= 95.0 { POPUP_CRIT } else { POPUP_NORMAL },
+                );
                 hits += 1;
             }
-        }
+        });
         if any_moved {
-            self.rebuild_spatial_grid();
+            self.mark_spatial_dirty();
         }
         hits + self.damage_boss_area(origin, radius, damage, boss_mult)
     }
@@ -179,80 +249,36 @@ impl Game {
             Some(t) => t,
             None => return false,
         };
-        let mut local_enemies: Vec<Enemy> = self
-            .enemies
-            .iter()
-            .filter(|e| e.hp > 0.0)
-            .cloned()
-            .map(|mut e| {
-                e.pos = nearest_globe_pos(origin, e.pos);
-                e
-            })
-            .collect();
-        if let Some(boss) = &self.boss {
-            if boss.state == BossState::Active && boss.hp > 0.0 {
-                match boss.kind {
-                    BossKind::Hydra => {
-                        for i in 0..3usize {
-                            if boss.lobe_alive[i] && boss.lobe_hp[i] > 0.0 {
-                                let lp = Self::hydra_lobe_pos(boss, i);
-                                local_enemies.push(Enemy {
-                                    pos: nearest_globe_pos(origin, lp),
-                                    radius: HYDRA_LOBE_RADIUS,
-                                    hp: boss.lobe_hp[i],
-                                    spawn_hp: boss.lobe_hp[i],
-                                    speed: 0.0,
-                                    kind: EnemyKind::Brute,
-                                    state: EnemyState::Drifting,
-                                    state_timer: 0.0,
-                                    charge_dir: Vec2::ZERO,
-                                    color: [1.0, 1.0, 1.0],
-                                    contact_damage: 0.0,
-                                    slow_timer: 0.0,
-                                    no_xp: true,
-                                    spawn_grace: 0.0,
-                                    mini_boss: None,
-                                    prism_mark_timer: 0.0,
-                                    link_id: 0,
-                                    shield_broken_timer: 0.0,
-                                });
-                            }
-                        }
-                    }
-                    BossKind::Sentinel
-                    | BossKind::VoidPrism
-                    | BossKind::PrismLattice
-                    | BossKind::MirrorSovereign
-                    | BossKind::ChronoEclipse => {
-                        local_enemies.push(Enemy {
-                            pos: nearest_globe_pos(origin, boss.pos),
-                            radius: boss.radius,
-                            hp: boss.hp,
-                            spawn_hp: boss.hp,
-                            speed: 0.0,
-                            kind: EnemyKind::Brute,
-                            state: EnemyState::Drifting,
-                            state_timer: 0.0,
-                            charge_dir: Vec2::ZERO,
-                            color: [1.0, 1.0, 1.0],
-                            contact_damage: 0.0,
-                            slow_timer: 0.0,
-                            no_xp: true,
-                            spawn_grace: 0.0,
-                            mini_boss: None,
-                            prism_mark_timer: 0.0,
-                            link_id: 0,
-                            shield_broken_timer: 0.0,
-                        });
-                    }
-                }
-            }
-        }
-        let salvo = compose_salvo(origin, target, &local_enemies, &self.inventory);
+        self.ensure_spatial_grid();
+        let frame = GlobeFrame::from_pos(origin);
+        let boss_targets = self.local_boss_targets(frame);
+        // The ordinary player salvo can use the scene index directly. A
+        // refracted echo needs its own tangent plane, constructed once per
+        // salvo instead of cloning and rescanning enemies at every waypoint.
+        let grid = if origin != self.player.pos && self.inventory.level(ShardKind::Refract) > 0 {
+            let echo = self.beam_scratch.echo_grid.get_or_insert_with(Default::default);
+            echo.rebuild(self.enemies.len(), |i| {
+                let normal = self.spatial.normal(i);
+                (frame.delta_to_normal(normal), normal)
+            });
+            &**echo
+        } else {
+            &self.spatial
+        };
+        let salvo = crate::shards::compose_salvo_tracking(origin, target, &self.inventory, |p| {
+            let local = p - origin;
+            grid.nearest(local, |i| self.enemies[i].hp > 0.0)
+                .map(|i| grid.local_pos(i))
+                .into_iter()
+                .chain(boss_targets.into_iter().flatten())
+                .min_by(|a, b| a.distance_squared(local).total_cmp(&b.distance_squared(local)))
+                .map(|delta| origin + delta)
+        });
         if salvo.is_empty() {
             return false;
         }
 
+        let mut siphon_units = 0.0;
         // Synergy: PRISM CANNON (Lens+Chromatic 3+) — periodic convergent white core shot.
         if self
             .inventory
@@ -270,11 +296,11 @@ impl Game {
                 base.damage * PRISM_CANNON_DAMAGE_MULT,
                 [1.0, 1.0, 1.0],
             );
-            self.fire_beam(core, origin, is_echo);
+            siphon_units += self.trace_beam(&core, origin, is_echo);
         }
 
         for req in &salvo {
-            self.fire_beam(req.clone(), origin, is_echo);
+            siphon_units += self.trace_beam(req, origin, is_echo);
         }
 
         // Resonance Surge Tier III+: fire an extra Surging Prismatic Overdrive Beam!
@@ -302,8 +328,8 @@ impl Game {
             } else {
                 [1.0, 0.88, 0.34]
             };
-            self.fire_beam(
-                BeamRequest::straight(
+            siphon_units += self.trace_beam(
+                &BeamRequest::straight(
                     base.start,
                     base.start + dir * reach,
                     base.thickness * 1.45,
@@ -314,6 +340,8 @@ impl Game {
                 false,
             );
         }
+
+        self.siphon_salvo(siphon_units);
 
         // Kaleidoscope: after every primary salvo, emit a prismatic great-circle ring.
         if self.inventory.has_evolution(EvolutionKind::Kaleidoscope) {
@@ -334,9 +362,29 @@ impl Game {
     }
 
     pub(super) fn fire_beam(&mut self, req: BeamRequest, origin: Vec2, is_echo: bool) {
+        let units = self.trace_beam(&req, origin, is_echo);
+        self.siphon_salvo(units);
+    }
+
+    // Count all hits in a single volley before applying its health cap.
+    // A 96-beam RGB fan, reflected children included, is one volley.
+    fn siphon_salvo(&mut self, units: f32) {
+        let level = self.inventory.level(ShardKind::Siphon);
+        if level == 0 || units <= 0.0 || self.player.hp <= 0.0 {
+            return;
+        }
+        let heal = (SIPHON_HEAL_PER_HIT * level as f32 * units).min(SIPHON_MAX_HEAL_PER_SALVO);
+        let before = self.player.hp;
+        self.player.hp = (before + heal).min(self.player.max_hp);
+        let actual = self.player.hp - before;
+        if actual >= 1.0 {
+            self.push_popup(self.player.pos, actual, POPUP_HEAL);
+        }
+    }
+
+    fn trace_beam(&mut self, req: &BeamRequest, origin: Vec2, is_echo: bool) -> f32 {
         self.ensure_spatial_grid();
         let diffract = self.inventory.level(ShardKind::Diffract);
-        let siphon = self.inventory.level(ShardKind::Siphon);
         let frost = self.inventory.level(ShardKind::Frost);
         let blizzard = self
             .inventory
@@ -344,16 +392,13 @@ impl Game {
         let global_dmg = self.global_damage_mult();
         let crit_chance = self.global_crit_chance();
 
-        let mut pts = Vec::with_capacity(2 + req.waypoints.len());
-        pts.push(req.start);
-        pts.extend_from_slice(&req.waypoints);
-        pts.push(req.end);
-
-        let mut initial_steps: Vec<(f32, f32, f32)> = Vec::new();
+        let mut initial_steps = Vec::with_capacity(1 + req.waypoints.len());
         let mut prev_flat_dir = Vec2::ZERO;
         let mut initial_dir = Vec2::ZERO;
-        for i in 0..pts.len().saturating_sub(1) {
-            let d = pts[i + 1] - pts[i];
+        let mut point = req.start;
+        for next in req.waypoints.iter().copied().chain([req.end]) {
+            let d = next - point;
+            point = next;
             let len = d.length();
             if len < 1e-4 {
                 continue;
@@ -371,12 +416,12 @@ impl Game {
             }
         }
         if initial_steps.is_empty() {
-            return;
+            return 0.0;
         }
-        let start_pos = tangent_point_on_globe(origin, pts[0]);
+        let start_pos = if origin == req.start { origin } else { tangent_point_on_globe(origin, req.start) };
         let start_dir = parallel_transport_2d(origin, start_pos, initial_dir).normalize_or_zero();
         if start_dir.length_squared() < 1e-6 {
-            return;
+            return 0.0;
         }
 
         const MAX_OPTICAL_DEPTH: u8 = 6;
@@ -436,7 +481,7 @@ impl Game {
         }
 
         let mut ray_queue = std::collections::VecDeque::new();
-        ray_queue.push_back(PendingRay {
+        let mut first = Some(PendingRay {
             pos: start_pos,
             dir: start_dir,
             steps: initial_steps,
@@ -453,18 +498,33 @@ impl Game {
             inside_crystal: None,
         });
 
-        let mut impacts: Vec<Vec2> = Vec::new();
+        let mut candidates = std::mem::take(&mut self.beam_scratch.candidates);
+        let mut impacts = std::mem::take(&mut self.beam_scratch.impacts);
+        impacts.clear();
+        self.beam_scratch.ray_hits.resize(self.enemies.len(), 0);
         let mut siphon_units: f32 = 0.0;
         let mut total_segments_emitted: usize = 0;
         let player_origin = self.player.pos;
 
-        while let Some(ray) = ray_queue.pop_front() {
+        let player_frame = GlobeFrame::from_pos(player_origin);
+        let mut crystal_normals = [glam::Vec3::ZERO; MAX_CRYSTALS];
+        for (n, c) in crystal_normals.iter_mut().zip(&self.crystals) {
+            *n = globe_normal(c.pos);
+        }
+        while let Some(ray) = first.take().or_else(|| ray_queue.pop_front()) {
             if total_segments_emitted >= MAX_RAY_SEGMENTS_PER_FIRE {
                 break;
             }
             let cap_half = ray.thickness * 0.5;
             let heavy_shot = ray.damage >= 90.0;
-            let mut hit_enemies: Vec<usize> = Vec::new();
+            // O(1) membership test across polyline segments. A reflected
+            // child ray starts a new generation and can hit the target again.
+            self.beam_scratch.ray_stamp = self.beam_scratch.ray_stamp.wrapping_add(1);
+            if self.beam_scratch.ray_stamp == 0 {
+                self.beam_scratch.ray_hits.fill(0);
+                self.beam_scratch.ray_stamp = 1;
+            }
+            let stamp = self.beam_scratch.ray_stamp;
             let mut hit_boss_body = false;
             let mut hit_hydra_lobes = [false; 3];
             let mut cur_pos = ray.pos;
@@ -484,15 +544,16 @@ impl Game {
                     continue;
                 }
 
-                let rem_polyline_len: f32 = ray.steps[step_idx..].iter().map(|s| s.2).sum();
-                let next_pos_full = tangent_endpoint_on_globe(cur_pos, cur_dir * seg_len);
+                let frame = GlobeFrame::from_pos(cur_pos);
+                let next_pos_full = frame.endpoint(cur_dir * seg_len);
 
                 // Broadphase query along full segment, then narrow to earliest optical hit.
-                let a_local = nearest_globe_delta(player_origin, cur_pos);
-                let b_local = nearest_globe_delta(player_origin, next_pos_full);
-                let mut candidates: Vec<usize> = Vec::new();
+                let centered = player_origin == cur_pos;
+                let a_local = if centered { Vec2::ZERO } else { player_frame.delta_to_normal(frame.normal) };
+                let b_local = player_frame.delta_to(next_pos_full);
+                candidates.clear();
                 self.spatial.query_segment(a_local, b_local, cap_half, |idx| {
-                    if idx < self.enemies.len() {
+                    if self.enemies[idx].hp > 0.0 && self.beam_scratch.ray_hits[idx] != stamp {
                         candidates.push(idx);
                     }
                 });
@@ -500,17 +561,24 @@ impl Game {
                 let mut opt_hit: Option<OpticalHit> = None;
 
                 // 1. Check Crystal prism facets (entry or internal exit).
-                let crystal_range: Vec<usize> = if let Some(ci) = ray.inside_crystal {
-                    if ci < self.crystals.len() {
-                        vec![ci]
-                    } else {
-                        Vec::new()
-                    }
+                let crystal_range = if let Some(ci) = ray.inside_crystal {
+                    ci..(ci + 1).min(self.crystals.len())
                 } else {
-                    (0..self.crystals.len()).collect()
+                    0..self.crystals.len()
                 };
+                let ray_plane = (frame.north * cur_dir.x - frame.east * cur_dir.y) * GLOBE_RADIUS;
                 for c_idx in crystal_range {
                     let c = &self.crystals[c_idx];
+                    if let Some(n) = crystal_normals.get(c_idx) {
+                        // Both the chord distance and perpendicular distance
+                        // to the ray plane bound a crystal hit from below.
+                        if n.distance_squared(frame.normal) * GLOBE_RADIUS.powi(2)
+                            > (seg_len + c.radius + 0.01).powi(2)
+                            || n.dot(ray_plane).abs() > c.radius + 0.01
+                        {
+                            continue;
+                        }
+                    }
                     let o_c = nearest_globe_delta(c.pos, cur_pos);
                     let d_c = parallel_transport_2d(cur_pos, c.pos, cur_dir).normalize_or_zero();
                     if d_c.length_squared() < 1e-6 {
@@ -543,7 +611,7 @@ impl Game {
                 // 2. Check Reflector frontal mirror shields (outside crystals).
                 if ray.inside_crystal.is_none() {
                     for &idx in &candidates {
-                        if Some(idx) == ray.skip_enemy || hit_enemies.contains(&idx) {
+                        if Some(idx) == ray.skip_enemy {
                             continue;
                         }
                         let e = &self.enemies[idx];
@@ -619,29 +687,33 @@ impl Game {
                     _ => None,
                 };
 
-                // Enemy damage pass along truncated [cur_pos -> effective_end].
+                // Transform the segment once. The main ray already lives in
+                // the grid's tangent plane. For other origins, reject targets
+                // outside the great-circle strip before exact projection.
+                let end = if centered && truncated_s.is_none() {
+                    b_local
+                } else {
+                    frame.delta_to(effective_end)
+                };
+                let side = end.perp().normalize_or_zero();
+                let plane = (frame.east * side.x + frame.north * side.y) * GLOBE_RADIUS;
                 for &idx in &candidates {
-                    if Some(idx) == ray.skip_enemy
-                        || Some(idx) == shield_enemy_idx
-                        || hit_enemies.contains(&idx)
-                    {
+                    if Some(idx) == ray.skip_enemy || Some(idx) == shield_enemy_idx {
                         continue;
                     }
                     let e = &mut self.enemies[idx];
-                    if e.hp <= 0.0 {
-                        continue;
-                    }
-                    if capsule_circle_intersect_globe(
-                        cur_pos,
-                        effective_end,
-                        cap_half,
-                        e.pos,
-                        e.radius,
-                    ) {
-                        if let Some(s_max) = truncated_s {
-                            if nearest_globe_delta(cur_pos, e.pos).dot(cur_dir) > s_max + 1e-2 {
-                                continue;
-                            }
+                    let local = if centered {
+                        self.spatial.local_pos(idx)
+                    } else {
+                        let n = self.spatial.normal(idx);
+                        if plane.dot(n).abs() > cap_half + e.radius + 0.01 {
+                            continue;
+                        }
+                        frame.delta_to_normal(n)
+                    };
+                    if capsule_circle_intersect(Vec2::ZERO, end, cap_half, local, e.radius) {
+                        if truncated_s.is_some_and(|s| local.dot(cur_dir) > s + 1e-2) {
+                            continue;
                         }
                         let is_blizzard_crit = blizzard && e.slow_timer > 0.0;
                         let is_optical_crit = crit_chance > 0.0 && self.rng.unit() < crit_chance;
@@ -672,13 +744,14 @@ impl Game {
                         if ray.allow_diffract && diffract > 0 {
                             impacts.push(epos);
                         }
-                        hit_enemies.push(idx);
+                        self.beam_scratch.ray_hits[idx] = stamp;
                     }
                 }
 
                 // Resolve optical boundary interaction & boss damage.
                 let mut hit_sentinel_shield = false;
                 if let Some(hit) = opt_hit {
+                    let rem_polyline_len: f32 = ray.steps[step_idx..].iter().map(|s| s.2).sum();
                     match hit {
                         OpticalHit::ReflectorShield {
                             s,
@@ -686,7 +759,7 @@ impl Game {
                             hit_pos,
                             refl_dir,
                         } => {
-                            hit_enemies.push(enemy_idx);
+                            self.beam_scratch.ray_hits[enemy_idx] = stamp;
                             let e = &mut self.enemies[enemy_idx];
                             let is_blizzard_crit = blizzard && e.slow_timer > 0.0;
                             let is_optical_crit =
@@ -999,7 +1072,7 @@ impl Game {
                     }
                 }
 
-                if globe_distance(cur_pos, effective_end) > 0.25 {
+                if end.length_squared() > 0.25 * 0.25 {
                     self.beams.push(Beam {
                         start: cur_pos,
                         end: effective_end,
@@ -1016,6 +1089,9 @@ impl Game {
                     break;
                 }
 
+                if step_idx + 1 == ray.steps.len() {
+                    break;
+                }
                 cur_dir = parallel_transport_2d(cur_pos, effective_end, cur_dir).normalize_or_zero();
                 cur_pos = effective_end;
                 if cur_dir.length_squared() < 1e-6 {
@@ -1024,18 +1100,7 @@ impl Game {
             }
         }
 
-        // Siphon: heal player per hit (capped per salvo to prevent god-mode).
-        if siphon > 0 && siphon_units > 0.0 {
-            let heal = (SIPHON_HEAL_PER_HIT * siphon as f32 * siphon_units)
-                .min(SIPHON_MAX_HEAL_PER_SALVO);
-            let before = self.player.hp;
-            self.player.hp = (self.player.hp + heal).min(self.player.max_hp);
-            let actual = self.player.hp - before;
-            if actual >= 1.0 {
-                self.push_popup(self.player.pos, actual, POPUP_HEAL);
-            }
-        }
-
+        self.beam_scratch.candidates = candidates;
         // Diffract: each impact spawns L radial sub-beams (damage + visual).
         // Synergy: SUPERNOVA (Mirror+Diffract 3+) — 2x burst reach and thickness.
         let supernova = self
@@ -1058,41 +1123,39 @@ impl Game {
         } else {
             [0.6, 1.0, 0.7]
         };
-        for impact in impacts {
+        for &impact in &impacts {
+            if self.beam_scratch.diffracted + diffract as usize > Self::DIFFRACT_RAY_BUDGET {
+                break;
+            }
+            self.beam_scratch.diffracted += diffract as usize;
             let base_a = self.rng.angle();
-            for k in 0..diffract {
+            let mut offsets = [Vec2::ZERO; crate::shards::MAX_SHARD_LEVEL as usize];
+            let spokes = &mut offsets[..diffract as usize];
+            for (k, offset) in spokes.iter_mut().enumerate() {
                 let a = if supernova {
                     base_a + (k as f32 * std::f32::consts::TAU / diffract as f32)
                 } else {
                     self.rng.angle()
                 };
-                let dir = Vec2::new(a.cos(), a.sin());
-                let end = tangent_endpoint_on_globe(impact, dir * diffract_reach);
-
-                let da_local = nearest_globe_delta(player_origin, impact);
-                let db_local = nearest_globe_delta(player_origin, end);
-                let mut sub_candidates: Vec<usize> = Vec::new();
-                self.spatial
-                    .query_segment(da_local, db_local, diffract_thick * 0.5, |idx| {
-                        if idx < self.enemies.len() {
-                            sub_candidates.push(idx);
-                        }
-                    });
-                for idx in sub_candidates {
-                    let e = &mut self.enemies[idx];
-                    if e.hp > 0.0
-                        && capsule_circle_intersect_globe(
-                            impact,
-                            end,
-                            diffract_thick * 0.5,
-                            e.pos,
-                            e.radius,
-                        )
-                    {
+                *offset = Vec2::from_angle(a) * diffract_reach;
+            }
+            let half = diffract_thick * 0.5;
+            visit_disk(&self.spatial, player_origin, impact, diffract_reach + half, |idx, delta| {
+                let e = &mut self.enemies[idx];
+                if e.hp <= 0.0 || delta.length_squared() > (diffract_reach + half + e.radius).powi(2) {
+                    return;
+                }
+                for &offset in spokes.iter() {
+                    if capsule_circle_intersect(Vec2::ZERO, offset, half, delta, e.radius) {
                         e.hp -= DIFFRACT_MINI_DAMAGE;
                         self.total_damage_dealt += DIFFRACT_MINI_DAMAGE;
+                        if e.hp <= 0.0 { break; }
                     }
                 }
+            });
+            let frame = GlobeFrame::from_pos(impact);
+            for &offset in spokes.iter() {
+                let end = frame.endpoint(offset);
                 self.damage_boss_with_secondary_beam(
                     impact,
                     end,
@@ -1111,19 +1174,13 @@ impl Game {
                 });
             }
         }
+        self.beam_scratch.impacts = impacts;
+        siphon_units
     }
 
-    pub(super) fn on_enemy_death(
-        &mut self,
-        pos: Vec2,
-        kind: EnemyKind,
-        cascade_depth: u32,
-        no_xp: bool,
-        was_frozen: bool,
-        mini_boss: Option<MiniBossKind>,
-        was_prism_marked: bool,
-        link_id: u32,
-    ) {
+    pub(super) fn on_enemy_death(&mut self, dead: &Enemy, cascade_depth: u32) {
+        let Enemy { pos, kind, no_xp, mini_boss, link_id, .. } = *dead;
+        let formation = matches!(dead.state, EnemyState::Formation { .. });
         self.kills_total += 1;
         self.artifact_kill(pos);
         let kind_idx = (kind as usize).min(ENEMY_KIND_COUNT - 1);
@@ -1138,10 +1195,15 @@ impl Game {
             self.audio_event_bits |= AUDIO_STREAK_MILESTONE;
             self.screen_flash = self.screen_flash.max(0.32);
         }
-        self.spawn_death_particles(pos, kind);
+        if formation {
+            // One GPU breakup per hull replaces dozens of CPU particles.
+            self.fleet.burst(pos, dead.radius, dead.color, self.time);
+        } else {
+            self.spawn_death_particles(pos, kind);
+        }
 
         // Chromatic Sniper Mark detonation: bursts in RGB shards on death!
-        if was_prism_marked && cascade_depth < 3 {
+        if dead.prism_mark_timer > 0.0 && cascade_depth < 3 {
             let burst_dmg = (110.0 + self.rank as f32 * 14.0) * self.global_damage_mult();
             self.damage_area(pos, 95.0, burst_dmg, 90.0, 0.0, 1.0);
             self.fire_cascade_beams(pos, 2, 1, [1.0, 0.45, 0.90]);
@@ -1179,18 +1241,18 @@ impl Game {
 
         // Blizzard leaves a slow field on frozen deaths. Whiteout upgrades
         // that field and adds a capped freezing starburst chain.
-        if was_frozen {
+        if dead.slow_timer > 0.0 {
             let whiteout = self.inventory.has_evolution(EvolutionKind::Whiteout);
             let blizzard = self
                 .inventory
                 .has_synergy(ShardKind::Split, ShardKind::Frost);
             if whiteout {
-                self.spawn_frost_field(pos, WHITEOUT_FIELD_RADIUS, WHITEOUT_FIELD_LIFETIME, 22);
+                self.spawn_frost_field(pos, WHITEOUT_FIELD_RADIUS, WHITEOUT_FIELD_LIFETIME, if formation { 0 } else { 22 });
                 if cascade_depth < WHITEOUT_MAX_CHAIN_DEPTH {
                     self.fire_whiteout_starburst(pos);
                 }
             } else if blizzard {
-                self.spawn_frost_field(pos, BLIZZARD_FIELD_RADIUS, BLIZZARD_FIELD_LIFETIME, 14);
+                self.spawn_frost_field(pos, BLIZZARD_FIELD_RADIUS, BLIZZARD_FIELD_LIFETIME, if formation { 0 } else { 14 });
             }
         }
 
@@ -1251,8 +1313,11 @@ impl Game {
             self.mark_spatial_dirty();
         }
 
-        // Subtle screen shake on kills.
-        self.shake_amount += SHAKE_DEATH_PX;
+        // A fleet can lose hundreds of hulls at once. Give its entire
+        // breakup one impulse in update(), preserving room for player hits.
+        if !formation {
+            self.shake_amount = self.shake_amount.max(SHAKE_DEATH_PX);
+        }
 
         // Cascade: short beams from the corpse.
         // Synergy: CHAIN REACTION (Split+Cascade 3+) — beams fan into 3, electric cyan.
@@ -1285,21 +1350,9 @@ impl Game {
                     0.0
                 };
                 let a = base_a + offset;
-                let dir = Vec2::new(a.cos(), a.sin());
-                let end = tangent_endpoint_on_globe(origin, dir * CASCADE_REACH);
-                for e in &mut self.enemies {
-                    if e.hp > 0.0
-                        && capsule_circle_intersect_globe(
-                            origin,
-                            end,
-                            CASCADE_THICKNESS * 0.5,
-                            e.pos,
-                            e.radius,
-                        )
-                    {
-                        e.hp -= CASCADE_DAMAGE;
-                    }
-                }
+                let offset = Vec2::from_angle(a) * CASCADE_REACH;
+                let end = tangent_endpoint_on_globe(origin, offset);
+                self.damage_death_ray(origin, offset, CASCADE_THICKNESS * 0.5, CASCADE_DAMAGE, 0.0);
                 self.damage_boss_with_secondary_beam(
                     origin,
                     end,
@@ -1317,6 +1370,17 @@ impl Game {
                 });
             }
         }
+    }
+
+    fn damage_death_ray(&mut self, origin: Vec2, offset: Vec2, half: f32, damage: f32, slow: f32) {
+        self.ensure_spatial_grid();
+        visit_disk(&self.spatial, self.player.pos, origin, offset.length() + half, |i, p| {
+            let e = &mut self.enemies[i];
+            if e.hp > 0.0 && capsule_circle_intersect(Vec2::ZERO, offset, half, p, e.radius) {
+                e.hp -= damage;
+                e.slow_timer = e.slow_timer.max(slow);
+            }
+        });
     }
 
     fn spawn_frost_field(&mut self, pos: Vec2, radius: f32, lifetime: f32, particles: u32) {
@@ -1352,22 +1416,12 @@ impl Game {
                 return;
             }
             let a = base_a + i as f32 * std::f32::consts::TAU / WHITEOUT_STARBURST_BEAMS as f32;
-            let dir = Vec2::new(a.cos(), a.sin());
-            let end = tangent_endpoint_on_globe(origin, dir * WHITEOUT_STARBURST_REACH);
-            for e in &mut self.enemies {
-                if e.hp > 0.0
-                    && capsule_circle_intersect_globe(
-                        origin,
-                        end,
-                        WHITEOUT_STARBURST_THICKNESS * 0.5,
-                        e.pos,
-                        e.radius,
-                    )
-                {
-                    e.hp -= WHITEOUT_STARBURST_DAMAGE;
-                    e.slow_timer = e.slow_timer.max(FROST_SLOW_DURATION * 2.0);
-                }
-            }
+            let offset = Vec2::from_angle(a) * WHITEOUT_STARBURST_REACH;
+            let end = tangent_endpoint_on_globe(origin, offset);
+            self.damage_death_ray(
+                origin, offset, WHITEOUT_STARBURST_THICKNESS * 0.5,
+                WHITEOUT_STARBURST_DAMAGE, FROST_SLOW_DURATION * 2.0,
+            );
             self.damage_boss_with_secondary_beam(
                 origin,
                 end,
@@ -1396,11 +1450,11 @@ impl Game {
         });
         let frame = GlobeFrame::from_pos(origin);
         let half = KALEIDOSCOPE_THICKNESS * 0.5;
-        for e in &mut self.enemies {
-            if e.hp <= 0.0 { continue; }
-            let local = frame.delta_to(e.pos);
-            if local.length_squared() > (KALEIDOSCOPE_REACH + half + e.radius).powi(2) {
-                continue;
+        self.ensure_spatial_grid();
+        visit_disk(&self.spatial, self.player.pos, origin, KALEIDOSCOPE_REACH + half, |i, local| {
+            let e = &mut self.enemies[i];
+            if e.hp <= 0.0 || local.length_squared() > (KALEIDOSCOPE_REACH + half + e.radius).powi(2) {
+                return;
             }
             for &end in &offsets {
                 if capsule_circle_intersect(Vec2::ZERO, end, half, local, e.radius) {
@@ -1409,7 +1463,7 @@ impl Game {
                     if e.hp <= 0.0 { break; }
                 }
             }
-        }
+        });
         for (i, offset) in offsets.into_iter().enumerate() {
             let end = frame.endpoint(offset);
             let color: [f32; 3] = match i % 3 {
@@ -1527,14 +1581,8 @@ impl Game {
     /// Fire retaliatory beams in random directions (Thorns shard).
     fn fire_thorns(&mut self, level: u8) {
         let beam_count = THORNS_BEAMS_PER_LEVEL as u32 * level as u32;
-        let siphon_heal = if self
-            .inventory
-            .has_synergy(ShardKind::Siphon, ShardKind::Thorns)
-        {
-            SIPHON_HEAL_PER_HIT * self.inventory.level(ShardKind::Siphon) as f32
-        } else {
-            0.0
-        };
+        let blood_pact = self.inventory.has_synergy(ShardKind::Siphon, ShardKind::Thorns);
+        let mut siphon_units = 0.0;
         // Synergy: MARTYRDOM (Thorns+Cascade 3+) — thorns kills trigger cascade.
         let martyrdom = self
             .inventory
@@ -1544,34 +1592,28 @@ impl Game {
             let a = self.rng.angle();
             let dir = Vec2::new(a.cos(), a.sin());
             let start = self.player.pos;
-            let end = tangent_endpoint_on_globe(start, dir * THORNS_BEAM_REACH);
-
-            for e in &mut self.enemies {
-                if e.hp > 0.0
-                    && capsule_circle_intersect_globe(
-                        start,
-                        end,
-                        THORNS_BEAM_THICKNESS * 0.5,
-                        e.pos,
-                        e.radius,
-                    )
-                {
+            let offset = dir * THORNS_BEAM_REACH;
+            let end = tangent_endpoint_on_globe(start, offset);
+            let half = THORNS_BEAM_THICKNESS * 0.5;
+            self.ensure_spatial_grid();
+            self.spatial.query_segment(Vec2::ZERO, offset, half, |i| {
+                let e = &mut self.enemies[i];
+                let p = self.spatial.local_pos(i);
+                if e.hp > 0.0 && capsule_circle_intersect(Vec2::ZERO, offset, half, p, e.radius) {
                     e.hp -= THORNS_BEAM_DAMAGE;
-                    if siphon_heal > 0.0
-                        && globe_distance(e.pos, self.player.pos) < BLOOD_PACT_RANGE
-                    {
-                        self.player.hp = (self.player.hp + siphon_heal).min(self.player.max_hp);
+                    if blood_pact && p.length_squared() < BLOOD_PACT_RANGE.powi(2) {
+                        siphon_units += 1.0;
                     }
                 }
-            }
+            });
             if let Some((impact, shield_broken)) = self.damage_boss_with_beam(
                 start,
                 end,
                 THORNS_BEAM_THICKNESS * 0.5,
                 THORNS_BEAM_DAMAGE,
             ) {
-                if siphon_heal > 0.0 {
-                    self.player.hp = (self.player.hp + siphon_heal).min(self.player.max_hp);
+                if blood_pact {
+                    siphon_units += 1.0;
                 }
                 if shield_broken {
                     self.fire_shield_break_burst(impact);
@@ -1589,6 +1631,8 @@ impl Game {
             });
         }
 
+        self.siphon_salvo(siphon_units);
+
         // Martyrdom: kills during thorns trigger cascade from their position.
         if martyrdom {
             let cascade_level = self.inventory.level(ShardKind::Cascade);
@@ -1605,6 +1649,7 @@ impl Game {
                 .enemies
                 .iter()
                 .filter(|e| e.hp <= 0.0)
+                .take(Self::DEATH_RAY_BUDGET.saturating_sub(self.cascade_rays))
                 .map(|e| e.pos)
                 .collect();
             for pos in kills {
@@ -1624,8 +1669,11 @@ mod tests {
         g.inventory.unlock_evolution(EvolutionKind::Whiteout);
         g.inventory.upgrade(ShardKind::Cascade);
         g.fire_cascade_beams(Vec2::ZERO, 1, 1, [1.0; 3]);
+        g.spawn_enemy_near_pos(EnemyKind::Drone, Vec2::ZERO);
+        let mut dead = g.enemies.pop().unwrap();
+        dead.slow_timer = 1.0;
         for _ in 0..200 {
-            g.on_enemy_death(Vec2::ZERO, EnemyKind::Drone, 0, false, true, None, false, 0);
+            g.on_enemy_death(&dead, 0);
         }
         assert_eq!(g.kills_total, 200);
         assert_eq!(g.gems.len(), 200);

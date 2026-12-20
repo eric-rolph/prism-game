@@ -1249,11 +1249,19 @@ impl Game {
         // Hits are recorded at enemy positions. A sorted key lookup avoids
         // doing spherical distance calculations for every enemy x hit pair.
         let key = |p: Vec2| (p.x.to_bits(), p.y.to_bits());
-        let mut hit_set: Vec<_> = self.hit_flash_positions.iter().copied().map(key).collect();
-        hit_set.sort_unstable();
+        let half = self.screen_size * 0.5;
+        let pressure = self.swarm_pressure();
+        self.fleet.begin(self.time, pressure, self.player_frame, half);
+        self.fleet.hits.clear();
+        self.fleet.hits.extend(self.hit_flash_positions.iter().copied().map(key));
+        self.fleet.hits.sort_unstable();
         for e in &self.enemies {
+            let is_hit = self.fleet.hits.binary_search(&key(e.pos)).is_ok();
+            if matches!(e.state, EnemyState::Formation { .. }) {
+                self.fleet.push(e, self.player_frame, half, is_hit);
+                continue;
+            }
             let pos = self.camera_project(e.pos);
-            let is_hit = hit_set.binary_search(&key(e.pos)).is_ok();
             let body_shape = if e.mini_boss.is_some() {
                 SHAPE_STAR
             } else {

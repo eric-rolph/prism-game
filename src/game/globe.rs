@@ -119,7 +119,13 @@ impl GlobeFrame {
     }
 
     pub(super) fn delta_to(&self, to: Vec2) -> Vec2 {
-        let target = globe_normal(to);
+        self.delta_to_normal(globe_normal(to))
+    }
+
+    /// Project a cached world normal without recomputing longitude/latitude
+    /// trigonometry for every beam segment that visits the same enemy.
+    #[inline]
+    pub(super) fn delta_to_normal(&self, target: Vec3) -> Vec2 {
         let dot = self.normal.dot(target).clamp(-1.0, 1.0);
         let tangent = target - self.normal * dot;
         let tangent_len = tangent.length();
@@ -134,10 +140,33 @@ impl GlobeFrame {
         Vec2::new(dir.dot(self.east), dir.dot(self.north)) * (angle * GLOBE_RADIUS)
     }
 
+    /// A point move doesn't need to parallel transport a whole camera frame.
     pub(super) fn endpoint(&self, surface_delta: Vec2) -> Vec2 {
-        let mut copy = *self;
-        copy.move_by(surface_delta);
-        copy.pos()
+        let distance = surface_delta.length();
+        if distance < 1e-6 {
+            return self.pos();
+        }
+        let (sin_t, cos_t) = (distance / GLOBE_RADIUS).sin_cos();
+        let tangent = self.east * surface_delta.x + self.north * surface_delta.y;
+        globe_pos_from_normal(self.normal * cos_t + tangent * (sin_t / distance))
+    }
+
+    pub(super) fn move_transport(&self, pos: &mut Vec2, vec: &mut Vec2, surface_delta: Vec2) {
+        let frame = self;
+        let distance = surface_delta.length();
+        if distance < 1e-6 { return; }
+        let dir = surface_delta / distance;
+        let tangent = frame.east * dir.x + frame.north * dir.y;
+        let (sin_t, cos_t) = (distance / GLOBE_RADIUS).sin_cos();
+        let next_n = frame.normal * cos_t + tangent * sin_t;
+        // Along the great circle only the parallel component of velocity
+        // rotates. The perpendicular component remains fixed in world space.
+        let v3 = frame.east * vec.x + frame.north * vec.y
+            + (tangent * (cos_t - 1.0) - frame.normal * sin_t) * vec.dot(dir);
+        *pos = globe_pos_from_normal(next_n);
+        let east = Vec3::new(next_n.z, 0.0, -next_n.x).try_normalize().unwrap_or(Vec3::X);
+        let north = next_n.cross(east);
+        *vec = Vec2::new(v3.dot(east), v3.dot(north));
     }
 
     pub(super) fn transport_from_pos(&self, from_pos: Vec2, vec_at_from: Vec2) -> Vec2 {
@@ -165,25 +194,15 @@ pub(super) fn globe_distance(a: Vec2, b: Vec2) -> f32 {
 }
 
 pub(super) fn move_on_globe(pos: &mut Vec2, surface_delta: Vec2) {
-    let mut frame = GlobeFrame::from_pos(*pos);
-    frame.move_by(surface_delta);
-    *pos = frame.pos();
+    if surface_delta.length_squared() > 1e-12 {
+        *pos = GlobeFrame::from_pos(*pos).endpoint(surface_delta);
+    }
 }
 
 /// Moves `pos` along the great circle by `surface_delta` and parallel-transports
 /// tangent vector `vec` from the old basis into the new position's local basis.
 pub(super) fn move_on_globe_transport(pos: &mut Vec2, vec: &mut Vec2, surface_delta: Vec2) {
-    let distance = surface_delta.length();
-    if distance < 1e-6 {
-        return;
-    }
-    let mut frame = GlobeFrame::from_pos(*pos);
-    frame.move_by(surface_delta);
-    let v3 = frame.east * vec.x + frame.north * vec.y;
-    let next_pos = frame.pos();
-    let (_, e2, u2) = globe_basis(next_pos);
-    *pos = next_pos;
-    *vec = Vec2::new(v3.dot(e2), v3.dot(u2));
+    GlobeFrame::from_pos(*pos).move_transport(pos, vec, surface_delta);
 }
 
 pub(super) fn tangent_point_on_globe(origin: Vec2, local_pos: Vec2) -> Vec2 {

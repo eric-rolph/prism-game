@@ -1,4 +1,4 @@
-//! Swells of fragile drones between the regular, heavier enemy spawns.
+//! Staggered attack formations that grow denser through the final boss.
 //! Formations are laid out in the camera tangent plane once, then fly freely
 //! on the globe. The pilot can actually leave a ring or dodge a committed pass.
 use super::*;
@@ -18,9 +18,11 @@ pub(super) struct SwarmDirector {
     sequence: u32,
     last_size: u32,
     last_kills: u32,
-    // Reuse the collision scratch buffer. Deaths can change indices, so no
-    // per-drone state persists here from one update to the next.
-    pub(super) pushes: Vec<Vec2>,
+    // Keep the same corridor through several pulses of a dense attack.
+    heading: f32,
+    remaining: u8,
+    escorts_ready: f32,
+    next_sweep: f32,
 }
 
 #[derive(Copy, Clone, PartialEq)]
@@ -88,17 +90,61 @@ impl Formation {
 }
 
 impl Game {
+    /// The same clock drives the formation director, fleet rendering and HUD.
+    /// Taking fewer upgrades cannot freeze the threat at its opening strength.
+    pub(super) fn swarm_pressure(&self) -> f32 {
+        let duration = if self.is_rush() {
+            RUSH_LENGTH
+        } else {
+            SESSION_LENGTH
+        };
+        (self.time / duration).clamp(0.0, 1.0)
+    }
+
+    // Continue tightening the formation schedule for the first five minutes
+    // of Endless, without letting load grow indefinitely.
+    fn front_strength(&self) -> f32 {
+        self.swarm_pressure()
+            + if self.endless_mode {
+                ((self.time - SESSION_LENGTH) / 1200.0).clamp(0.0, 0.25)
+            } else {
+                0.0
+            }
+    }
+
+    pub(super) fn formation_capacity(&self) -> usize {
+        let p = self.front_strength();
+        let peak = if self.is_rush() { 2420.0 } else { 2840.0 };
+        let area = if self.screen_size.min_element() < 500.0 {
+            0.6
+        } else {
+            1.0
+        };
+        (80.0 + 120.0 * p + area * peak * p * p) as usize
+    }
+
     /// Retire spent squadrons without granting false kills or XP.
     fn remaining_drones(&mut self) -> usize {
         let extent = self.screen_size * 0.55 + Vec2::splat(40.0);
         let frame = self.player_frame;
         let before = self.enemies.len();
         let mut drones = 0;
+        // Moving away from an attack should free room for the next one. Only
+        // project old ranks at intervals, never every tick for the whole mob.
+        let sweep = self.time >= self.swarms.next_sweep;
+        if sweep {
+            self.swarms.next_sweep = self.time + 0.24;
+        }
         self.enemies.retain(|e| {
             if matches!(e.state, EnemyState::Formation { .. }) {
-                if e.state_timer > LAST_PASS && e.hp > 0.0 {
+                if sweep && e.state_timer > 2.15 && e.hp > 0.0 {
                     let delta = frame.delta_to(e.pos);
-                    if delta.abs().cmpgt(extent).any()
+                    let pad = if e.state_timer > LAST_PASS {
+                        0.0
+                    } else {
+                        165.0
+                    };
+                    if delta.abs().cmpgt(extent + Vec2::splat(pad)).any()
                         || delta.length_squared() > 1024.0 * 1024.0
                         || e.state_timer > 16.0
                     {
@@ -119,7 +165,16 @@ impl Game {
         let drones = self.remaining_drones();
         let cap = self.enemy_cap_for_wave();
         self.update_rank_minibosses(dt, cap);
-        if breather || self.boss_breather_timer > 0.0 {
+        let pressure = self.swarm_pressure();
+        // The first waves pause between attacks. The final ones overlap.
+        let pause_end = if self.is_rush() {
+            RUSH_WAVE - pressure
+        } else {
+            WAVE_DURATION + self.breather_for_shape(self.wave_shape()) * (1.0 - pressure).powi(2)
+        };
+        if (breather && self.wave_timer <= pause_end)
+            || self.boss_breather_timer > BOSS_POST_BREATHER * pressure
+        {
             return;
         }
         let boss = self.boss.is_some();
@@ -143,70 +198,83 @@ impl Game {
         }
 
         if self.time >= self.swarms.next.max(FIRST_PASS) {
-            self.schedule_squadron(drones, cap);
+            self.schedule_squadron(drones, cap, limit.saturating_sub(self.enemies.len()));
         }
     }
 
-    fn schedule_squadron(&mut self, drones: usize, cap: usize) {
-        // Let bosses establish their telegraph and first attack in clear space.
-        if self
-            .boss
-            .as_ref()
-            .is_some_and(|b| b.state != BossState::Active || b.active_time < 4.0)
+    fn schedule_squadron(&mut self, drones: usize, cap: usize, escort_slots: usize) {
+        let p = self.front_strength();
+        let boss = self.boss.is_some();
+        // Give the first boss room to telegraph. During later fights the next
+        // formation is already approaching while the boss materializes.
+        if p < 0.4
+            && self
+                .boss
+                .as_ref()
+                .is_some_and(|b| b.state != BossState::Active || b.active_time < 2.0 - 4.0 * p)
         {
             return;
         }
-        let boss = self.boss.is_some();
-        let rush = self.is_rush();
-        let elapsed = self.time / if rush { RUSH_LENGTH } else { SESSION_LENGTH };
-        let rank = self.rank as f32 / if rush { 22.0 } else { 42.0 };
-        let pressure = (elapsed * 0.60 + rank * 0.40).clamp(0.0, 1.0);
         let cleared = self.kills_total.saturating_sub(self.swarms.last_kills);
-        let dominant = self.swarms.last_size > 0 && cleared * 4 >= self.swarms.last_size * 3;
+        let dominant = self.swarms.last_size > 0 && cleared >= self.swarms.last_size * 3 / 4;
         let recovering = self.player.hp < self.player.max_hp * 0.32;
+        // The clock sets a floor. Clearing a front quickly brings more ranks;
+        // a wounded prism gets relief, diminishing near the finish.
         let mut scale = if recovering {
-            0.60
+            0.62 + 0.22 * p
         } else if dominant {
-            1.25
+            1.20
         } else {
             1.0
         };
         if self.screen_size.min_element() < 500.0 {
-            scale *= 0.78;
+            scale *= 0.74;
         }
-        // Keep fodder fragile even when whole ranks disappear in a single attack.
-        let target = ((24.0 + pressure * 265.0) * scale) as usize;
-        let swarm_cap = if boss {
-            26 + (pressure * 52.0) as usize
-        } else {
-            460
-        };
+        if boss {
+            scale *= (0.40 + 0.60 * p).min(1.0);
+        }
+        let size = 24.0 + p * (220.0 + 42.0 * p);
+        let target = ((size * scale) as usize).min(MAX_PACK);
         let free = cap
             .saturating_sub(self.enemies.len())
-            .min(swarm_cap.saturating_sub(drones));
-        let count = if boss { target / 3 } else { target }
-            .min(free)
-            .min(MAX_PACK);
-        if count < MIN_GROUP || count < target.min(swarm_cap) / 4 {
-            self.swarms.next = self.time + 0.45;
+            .min(self.formation_capacity().saturating_sub(drones));
+        let count = target.min(free);
+        if count < MIN_GROUP.max(target / 4) {
+            self.swarms.next = self.time + 0.09;
             return;
         }
-        let pattern = match self.swarms.sequence % 3 {
+
+        // Multiple ranks pour through the same lanes under heavy pressure.
+        // Rotate a little between ranks, then commit to a new axis and attack.
+        let first = self.swarms.sequence == 0;
+        let leading = self.swarms.remaining == 0;
+        if leading {
+            self.swarms.heading = if first {
+                let axis = if self.screen_size.y > self.screen_size.x {
+                    FRAC_PI_2
+                } else {
+                    0.0
+                };
+                axis + self.rng.range(-0.24, 0.24)
+            } else {
+                self.rng.angle()
+            };
+            self.swarms.remaining = (p * p * 5.0) as u8;
+            self.swarms.sequence += 1;
+        } else {
+            self.swarms.remaining -= 1;
+            self.swarms.heading += if self.swarms.sequence % 2 == 0 {
+                0.045
+            } else {
+                -0.045
+            };
+        }
+        let pattern = match (self.swarms.sequence - 1) % 3 {
             0 => Pattern::Pincer,
             1 => Pattern::Ribbons,
             _ => Pattern::Ring,
         };
-        let angle = if self.swarms.sequence == 0 {
-            // Open along the long edge with room to read the first approach.
-            let axis = if self.screen_size.y > self.screen_size.x {
-                FRAC_PI_2
-            } else {
-                0.0
-            };
-            axis + self.rng.range(-0.24, 0.24)
-        } else {
-            self.rng.angle()
-        };
+        let angle = self.swarms.heading;
         let axes = (self.screen_size * Vec2::new(0.39, 0.38))
             .clamp(Vec2::splat(150.0), Vec2::splat(580.0));
         self.launch_formation(
@@ -216,44 +284,46 @@ impl Game {
                 axes,
                 count,
             },
-            pressure,
+            p,
+            escort_slots,
         );
-        self.swarms.sequence += 1;
         self.swarms.last_kills = self.kills_total;
         self.swarms.last_size = count as u32;
 
-        // Chain skillful clears into the next volley sooner. Keep the longer
-        // gap after a ring for fragile builds and during boss telegraphs.
-        let relentless = dominant && !recovering && !boss && self.rank >= 9;
-        let rest = match (pattern, relentless) {
-            (Pattern::Ring, true) => 0.85,
-            (Pattern::Ring, false) => 2.5,
-            _ => 0.0,
-        };
-        let base = if rush { 5.6 } else { 6.5 };
-        let cadence = base - pressure * 3.5 - if relentless { 1.2 } else if dominant { 0.55 } else { 0.0 };
-        let relief = if recovering { 2.0 } else { 0.0 };
-        self.swarms.next =
-            self.time + cadence.max(1.65) + rest + relief + if boss { 3.0 } else { 0.0 };
+        // Accelerate by overlapping modest launches, never by dumping every
+        // remaining slot into one frame. Even at peak, serve at most one batch.
+        let per_second = 4.6 + p * (98.0 + p * (80.0 + 1220.0 * p));
+        self.swarms.next = self.time + (size / per_second).max(0.14);
     }
 
-    fn launch_formation(&mut self, formation: Formation, pressure: f32) {
-        // Preserve XP pacing and avoid hundreds of gem updates per discharge.
-        // Early drones all pay out, later ranks carry a more dispersed bounty.
-        let stride = 1 + (pressure * if self.is_rush() { 7.0 } else { 3.0 }) as usize;
-        // Late Rush needs pressure against builds that erase the unarmored
-        // ranks immediately. Give each formation a different counterplay.
-        let counter = self.is_rush()
-            && self.time >= 100.0
-            && self.rank >= 10
-            && self.player.hp >= self.player.max_hp * 0.32;
-        let escorts = if counter {
-            (formation.count / 32).min(8)
-        } else if self.boss.is_none() && self.time > 30.0 {
-            (formation.count / 56).min(4)
+    fn launch_formation(&mut self, formation: Formation, pressure: f32, escort_slots: usize) {
+        // Reward spacing keeps the denser ranks from spawning a second swarm
+        // of XP gems. The rank and artifact schedule still has time to matter.
+        let p = pressure;
+        let stride = 1 + (p * (3.0 + p * if self.is_rush() { 21.0 } else { 15.0 })) as usize;
+        // The armored vanguard forces a change of course while fodder feeds
+        // death chains. In Classic the fusion weapons also scale by minute.
+        let minute = (self.time / 60.0).min(18.0);
+        let hull = 32.0 + p * 65.0 + p.powi(3) * (470.0 * 1.24_f32.powf(minute) + 5500.0 * p * p);
+        let armor_interval = if p >= 0.32 {
+            (16.0 - p * 11.0).max(4.0) as usize
         } else {
             0
         };
+        let counter = p >= 0.48 && self.player.hp >= self.player.max_hp * 0.32;
+        let escorts = if self.time < self.swarms.escorts_ready || self.boss.is_some() {
+            0
+        } else if counter {
+            (formation.count / 32).min(8)
+        } else if self.time > 30.0 {
+            (formation.count / 56).min(4)
+        } else {
+            0
+        }
+        .min(escort_slots);
+        if escorts > 0 {
+            self.swarms.escorts_ready = self.time + 1.8 - 0.6 * p;
+        }
         for i in 0..formation.count {
             let (offset, bank) = formation.slot(i);
             let pos = self.player_frame.endpoint(offset);
@@ -281,7 +351,9 @@ impl Game {
                 continue;
             }
             let distance = offset.length();
-            let speed = (distance / (3.9 - pressure * 1.55)).clamp(62.0, 235.0);
+            let armored = armor_interval > 0 && (i - escorts) % armor_interval == 0;
+            let approach = (3.9 - p * 2.25).max(1.48);
+            let speed = (distance / approach).clamp(62.0, 310.0) * if armored { 1.24 } else { 1.0 };
             let inward = nearest_globe_delta(pos, self.player.pos).normalize_or_zero();
             let dir = inward.rotate(Vec2::from_angle(bank as f32 * 0.16));
             let color = match bank.abs() {
@@ -289,21 +361,24 @@ impl Game {
                 1 => [1.0, 0.34, 0.55],
                 _ => [1.0, 0.45, 0.31],
             };
-            let hp = 32.0 + 58.0 * pressure;
+            let hp = hull * if armored { 2.6 + 4.0 * p } else { 1.0 };
+            // Gold interceptors peel out of the curved ranks. A ring's
+            // escorts stay in formation to leave the three gaps readable.
+            let bank = if armored && bank != 0 { 3 } else { bank };
             self.enemies.push(Enemy {
                 pos,
                 kind: EnemyKind::Drone,
                 state: EnemyState::Formation { bank },
                 state_timer: 0.0,
-                radius: 8.0,
+                radius: 8.0 + 4.0 * p.min(1.0),
                 hp,
                 spawn_hp: hp,
                 speed,
                 charge_dir: dir * speed,
-                color,
-                contact_damage: 4.0 + 6.0 * pressure,
+                color: if armored { [1.0, 0.68, 0.22] } else { color },
+                contact_damage: 4.0 + 12.0 * p + if armored { 3.0 } else { 0.0 },
                 slow_timer: 0.0,
-                no_xp: i % stride != 0,
+                no_xp: (i - escorts) % stride != 0,
                 spawn_grace: 0.85,
                 mini_boss: None,
                 prism_mark_timer: 0.0,
@@ -318,10 +393,12 @@ impl Game {
 /// Fly the initial curve as a group, aim at the pilot's predicted position,
 /// commit to the dive, then bank back for one more pass. Ring drones keep
 /// their line through the first dive so the escape corridors stay open.
-pub(super) fn steer(drone: &mut Enemy, bank: i8, intercept: Vec2, dt: f32) {
+pub(super) fn steer(drone: &mut Enemy, bank: i8, intercept: glam::Vec3, dt: f32) {
+    let frame = GlobeFrame::from_pos(drone.pos);
     drone.state_timer += dt;
     let age = drone.state_timer;
-    if age < 1.2 {
+    let intercept_start = if bank == 3 { 0.48 } else { 1.2 };
+    if age < intercept_start {
         let turn = match bank.abs() {
             1 => 0.32,
             2 => (age * 5.4).cos() * 0.95,
@@ -330,13 +407,19 @@ pub(super) fn steer(drone: &mut Enemy, bank: i8, intercept: Vec2, dt: f32) {
         let angle = turn * bank as f32 * dt;
         drone.charge_dir = drone.charge_dir.rotate(Vec2::from_angle(angle));
     } else if (bank != 0 && age < 2.1) || age >= 4.2 {
-        let delta = nearest_globe_delta(drone.pos, intercept);
-        let target =
-            delta.normalize_or_zero() * drone.speed * if age >= LAST_PASS { -1.4 } else { 1.0 };
+        // Only the heading matters. Project the shared intercept onto
+        // this drone's tangent axes without evaluating an arc distance.
+        let tangent = Vec2::new(frame.east.dot(intercept), frame.north.dot(intercept));
+        let dir = if tangent.length_squared() < 1e-12 {
+            frame.delta_to_normal(intercept).normalize_or_zero()
+        } else {
+            tangent.normalize()
+        };
+        let target = dir * drone.speed * if age >= LAST_PASS { -1.4 } else { 1.0 };
         // Limited acceleration: a late change of direction beats prediction.
         let correction = (target - drone.charge_dir).clamp_length_max(drone.speed * 3.5 * dt);
         drone.charge_dir += correction;
     }
     let step = drone.charge_dir * dt;
-    move_on_globe_transport(&mut drone.pos, &mut drone.charge_dir, step);
+    frame.move_transport(&mut drone.pos, &mut drone.charge_dir, step);
 }

@@ -2,7 +2,7 @@ import './lobby.css';
 
 export const MODES = {
   rush: { name: 'Rift Rush', duration: '3 min', detail: 'Link three gates to unleash a shockwave.' },
-  classic: { name: 'Classic', duration: '15 min', detail: 'Face six bosses and unlock endless play.' },
+  classic: { name: 'Classic', duration: '15 min', detail: 'Survive 15 minutes to unlock Endless.' },
   daily: { name: 'Daily', duration: '15 min', detail: 'One shared seed for everyone, refreshed at midnight UTC.' },
 };
 export type Mode = keyof typeof MODES;

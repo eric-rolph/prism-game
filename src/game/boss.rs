@@ -39,6 +39,9 @@ impl Game {
     /// Clears excess crowd density when a major boss materializes so the boss arena
     /// stays readable and beams aren't body-blocked by 1,000+ standing enemies.
     fn clear_boss_entrance_crowd(&mut self, boss_pos: Vec2) {
+        // Keep the boss's own telegraph clear without erasing the late
+        // fronts. The push below also moves squads out of the spawn circle.
+        let preserve_fronts = self.swarm_pressure() >= 0.40;
         let target_regular = BOSS_SPAWN_SOFT_CAP / 2;
         if self.enemies.len() > BOSS_SPAWN_SOFT_CAP {
             let player_pos = self.player.pos;
@@ -46,7 +49,8 @@ impl Game {
                 .enemies
                 .iter()
                 .enumerate()
-                .filter(|(_, e)| e.mini_boss.is_none())
+                .filter(|(_, e)| e.mini_boss.is_none()
+                    && !(preserve_fronts && matches!(e.state, EnemyState::Formation { .. })))
                 .map(|(i, e)| (i, globe_distance(player_pos, e.pos)))
                 .collect();
             if regular_indices.len() > target_regular {
@@ -919,12 +923,12 @@ impl Game {
         self.hit_stop_pulse = self.hit_stop_pulse.max(0.85);
         self.push_popup(boss.pos, boss.max_hp.min(99999.0), POPUP_BREAK);
 
-        if boss.kind == BossKind::VoidPrism && !self.dead && !self.endless_mode && !self.is_rush() {
-            self.void_victory = true;
-            self.dead = true;
-            self.score = self.compute_score() + 1000;
-        } else if !self.dead {
-            // Every non-final boss defeat awards a guaranteed Prismatic Relic Chest!
+        // Breaking the Void Prism pays a bonus and a relic, but the
+        // final minute is still a survival challenge.
+        if boss.kind == BossKind::VoidPrism && !self.endless_mode && !self.is_rush() {
+            self.void_cleared = true;
+        }
+        if !self.dead {
             self.pending_relic_chests += 1;
             self.check_for_level_up();
         }

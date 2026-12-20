@@ -8,10 +8,12 @@ mod aim;
 mod anomaly;
 mod boss;
 mod combat;
+mod crossfire;
 mod constants;
 mod enemies;
 mod swarms;
 mod fusion;
+mod fleet;
 mod globe;
 mod loot;
 mod progression;
@@ -30,8 +32,10 @@ use crate::entities::{
     PrismObelisk, Projectile, PulseKind, VoidShell, VoidShockwave, XpGem, ENEMY_KIND_COUNT,
 };
 use crate::math::Rng;
+#[cfg(test)]
+use crate::shards::compose_salvo;
 use crate::shards::{
-    compose_salvo, BeamRequest, EvolutionKind, Inventory, OverclockKind, ShardKind, SpectralBand,
+    BeamRequest, EvolutionKind, Inventory, OverclockKind, ShardKind, SpectralBand,
     UpgradeOffer, SYNERGY_COUNT,
 };
 use crate::spatial::SpatialGrid;
@@ -107,11 +111,14 @@ pub struct Game {
 
     player: Player,
     enemies: Vec<Enemy>,
+    dead_enemies: Vec<Enemy>,
+    fleet: fleet::Fleet,
+    crossfire: crossfire::Crossfire,
     swarms: swarms::SwarmDirector,
     beams: Vec<Beam>,
     particles: Vec<Particle>,
     halos: Vec<Halo>,
-    aura_normals: Vec<glam::Vec3>,
+    aura_normals: Vec<(glam::Vec3, bool)>,
     pulses: Vec<InterferencePulse>,
     frost_fields: Vec<FrostField>,
     gems: Vec<XpGem>,
@@ -146,6 +153,7 @@ pub struct Game {
     fusion: fusion::FusionState,
     loot: loot::Loot,
     cascade_rays: usize,
+    beam_scratch: combat::BeamScratch,
     xp: u32,
     rank: u32,
     kills_total: u32,
@@ -183,7 +191,7 @@ pub struct Game {
     hydra_spawned: bool,
     eclipse_spawned: bool,
     void_prism_spawned: bool,
-    void_victory: bool,
+    void_cleared: bool,
     boss_breather_timer: f32,
     mini_boss_timer: f32,
     boss_kills: u32,
@@ -228,6 +236,7 @@ pub struct Game {
     screen_flash: f32,
     damage_flash: f32,
     hit_stop_pulse: f32,
+    next_burst_fx: f32,
     total_damage_dealt: f32,
     endless_mode: bool,
     endless_boss_cycle: u32,
@@ -324,6 +333,9 @@ impl Game {
                 barrier_max: 0.0,
             },
             enemies: Vec::with_capacity(256),
+            dead_enemies: Vec::new(),
+            fleet: fleet::Fleet::default(),
+            crossfire: crossfire::Crossfire::default(),
             swarms: swarms::SwarmDirector::default(),
             aura_normals: Vec::new(),
             beams: Vec::with_capacity(256),
@@ -357,6 +369,7 @@ impl Game {
             fusion: fusion::FusionState::default(),
             loot: loot::Loot::default(),
             cascade_rays: 0,
+            beam_scratch: combat::BeamScratch::default(),
             xp: 0,
             rank: 0,
             kills_total: 0,
@@ -386,6 +399,7 @@ impl Game {
             screen_flash: 0.0,
             damage_flash: 0.0,
             hit_stop_pulse: 0.0,
+            next_burst_fx: 0.0,
             total_damage_dealt: 0.0,
             endless_mode: false,
             endless_boss_cycle: 0,
@@ -460,7 +474,7 @@ impl Game {
             hydra_spawned: false,
             eclipse_spawned: false,
             void_prism_spawned: false,
-            void_victory: false,
+            void_cleared: false,
             boss_breather_timer: 0.0,
             mini_boss_timer: MINI_BOSS_BASE_INTERVAL,
             boss_kills: 0,
@@ -871,7 +885,7 @@ impl Game {
         if self.is_rush() {
             return self.dead && self.time >= RUSH_LENGTH && self.player.hp > 0.0;
         }
-        self.dead && !self.endless_mode && (self.time >= SESSION_LENGTH || self.void_victory)
+        self.dead && !self.endless_mode && self.time >= SESSION_LENGTH && self.player.hp > 0.0
     }
 
     pub fn is_endless(&self) -> bool {
@@ -884,7 +898,6 @@ impl Game {
         }
         self.endless_mode = true;
         self.dead = false;
-        self.void_victory = false;
         self.player.hp = self.player.max_hp;
         self.player.iframe_timer = 1.5;
         self.screen_flash = 0.85;
@@ -982,6 +995,18 @@ impl Game {
             self.rebuild_spatial_grid();
         }
     }
+    pub fn squad_data(&self) -> &[[f32; 8]] {
+        &self.fleet.visible
+    }
+
+    pub fn squad_width(&self) -> usize {
+        self.fleet.width
+    }
+
+    pub fn pressure(&self) -> f32 {
+        self.swarm_pressure()
+    }
+
     pub fn circles(&self) -> &[CircleInstance] {
         &self.circle_buf
     }

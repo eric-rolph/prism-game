@@ -35,7 +35,7 @@ const PATHS: Prize[] = [
 // Artifact IDs follow the Rust Artifact enum. IDs 8–11 are mythic.
 const ARTIFACTS: Prize[] = [
   {name:'Black Glass',desc:'Beams and fusions deal 2.6× damage. Lose half your maximum hull immediately.',trait:'Power at a price',color:'#ff779a',art:gem+'<path d="M-26 -17 -15 -12M26 -17 15 -12M-27 13 -15 9M27 13 15 9"/>'},
-  {name:'Afterburner',desc:'Every 25 kills reset your dash. Dashing detonates 3 mines, or 6 with Razor Orbit.',trait:'Links to Razor Orbit',color:'#b493ff',art:'<path d="M-26 0 21 -19 10 0 21 19Z" transform="rotate(150)" fill="currentColor"/><path d="M-26 10 -4 0M-18 21 0 12"/>'},
+  {name:'Afterburner',desc:'25 kills reset your dash, then recharge for 1.6 s. Dash to detonate 3 mines, or 6 with Razor Orbit.',trait:'Links to Razor Orbit',color:'#b493ff',art:'<path d="M-26 0 21 -19 10 0 21 19Z" transform="rotate(150)" fill="currentColor"/><path d="M-26 10 -4 0M-18 21 0 12"/>'},
   {name:'Grave Bloom',desc:'Every 12th kill plants a delayed blast. Eventide widens the blast from 102 to 170 m.',trait:'Links to Eventide',color:'#77ffc8',art:repeat(6,'<ellipse cy="-14" rx="6" ry="12"/>')+orbit(6)},
   {name:'Ice Nine',desc:'Pulse frost every 2.8 seconds. Shatter chilled foes below 30% health, or 55% with Thunderhead. Elites resist.',trait:'Links to Thunderhead',color:'#7de6ff',art:repeat(6,'<path d="M0 0V-29M-7 -22 0 -15 7 -22M0 -9 8 -5"/>')},
   {name:'Rail Choir',desc:'Every fourth auto volley fires a fan of 3 piercing lances. Sunfall adds two more.',trait:'Links to Sunfall',color:'#ffac74',art:[-32,0,32].map(a=>`<path d="M0 23 -3 -12 0 -26 3 -12Z" fill="currentColor" transform="rotate(${a} 0 18)"/>`).join('')},
