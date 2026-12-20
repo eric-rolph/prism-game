@@ -30,6 +30,8 @@ impl Game {
             Some(UpgradeOffer::Shard(_)) => 0,
             Some(UpgradeOffer::Evolution(_)) => 1,
             Some(UpgradeOffer::Overclock(_)) => 2,
+            Some(UpgradeOffer::Ascension(_)) => 3,
+            Some(UpgradeOffer::Artifact(_)) => 4,
             None => -1,
         }
     }
@@ -41,6 +43,7 @@ impl Game {
             Some(UpgradeOffer::Shard(k)) => k as i32,
             Some(UpgradeOffer::Evolution(e)) => e as i32,
             Some(UpgradeOffer::Overclock(o)) => o as i32,
+            Some(UpgradeOffer::Ascension(i) | UpgradeOffer::Artifact(i)) => i as i32,
             None => -1,
         }
     }
@@ -79,11 +82,17 @@ impl Game {
             self.record_upgrade_pick(offer);
             match offer {
                 UpgradeOffer::Shard(kind) => {
-                    self.apply_shard_level(kind);
-                    // Relic Chests grant DOUBLE shard levels + bonus reroll + full heal!
-                    if is_relic {
-                        self.apply_shard_level(kind);
-                    }
+                    let tiers = [0,1,2,3].map(|id| self.fusion_tier(id));
+                    for _ in 0..self.shard_gain() { self.apply_shard_level(kind); }
+                    self.queue_weapon(tiers);
+                }
+                UpgradeOffer::Ascension(i) => {
+                    self.loot.branches[(i / 2) as usize] = 1 + i % 2;
+                    self.screen_flash = self.screen_flash.max(0.6);
+                }
+                UpgradeOffer::Artifact(id) => {
+                    self.accept_artifact(id);
+                    self.screen_flash = self.screen_flash.max(0.5);
                 }
                 UpgradeOffer::Evolution(evolution) => {
                     self.inventory.unlock_evolution(evolution);
@@ -139,6 +148,7 @@ impl Game {
         if !self.leveling_up {
             return;
         }
+        self.trade_weapon();
         self.leveling_up = false;
         self.relic_chest_active = false;
         self.level_choices = [None; 3];
@@ -150,7 +160,7 @@ impl Game {
     }
 
     pub fn reroll_level_up(&mut self) {
-        if !self.leveling_up || self.reroll_charges == 0 {
+        if !self.leveling_up || self.reroll_charges() == 0 {
             return;
         }
         self.reroll_charges -= 1;
@@ -163,6 +173,8 @@ impl Game {
             UpgradeOffer::Shard(kind) => (UPGRADE_PICK_SHARD, kind as i32),
             UpgradeOffer::Evolution(evolution) => (UPGRADE_PICK_EVOLUTION, evolution as i32),
             UpgradeOffer::Overclock(oc) => (UPGRADE_PICK_OVERCLOCK, oc as i32),
+            UpgradeOffer::Ascension(i) => (UPGRADE_PICK_ASCENSION, i as i32),
+            UpgradeOffer::Artifact(i) => (UPGRADE_PICK_ARTIFACT, i as i32),
         };
         self.upgrade_pick_order.push(UpgradePick {
             time: self.time,
@@ -199,7 +211,9 @@ impl Game {
         if self.leveling_up {
             return;
         }
-        // Relic Chests (from Bosses or Prism Obelisks) open first with double upgrades!
+        // Resolve the last pick before consuming any other reward or XP.
+        if self.open_bonus_hand() { return; }
+        // Relic Chests (from Bosses or Prism Obelisks) open before the next rank.
         if self.pending_relic_chests > 0 {
             self.pending_relic_chests -= 1;
             self.roll_draft();
@@ -214,6 +228,7 @@ impl Game {
             let needed = self.xp_needed();
             self.xp -= needed;
             self.rank += 1;
+            self.loot.pending_vault = loot::VAULTS.contains(&self.rank);
             self.peak_rank = self.peak_rank.max(self.rank);
             self.record_rank_timeline();
             self.audio_event_bits |= AUDIO_RANK_UP;

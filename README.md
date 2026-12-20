@@ -21,13 +21,26 @@ Prism is a browser action roguelite. Steer a crystal around a globe, refract you
 
 ## Pick a run
 
-- **Rift Rush** opens a route every 12 seconds, starting at 0:02. Steer through gates 1, 2, and 3 in order within eight seconds. Each gate restores your dash. The third fires a shockwave that clears shots, shatters nearby enemies, and strikes the boss. A missed route costs the bonus, and you can try the next one.
+- **Rift Rush** opens a route every 12 seconds, starting at 0:02. Steer through gates 1, 2, and 3 in order within eight seconds. Each gate restores your dash. The third fires a shockwave that clears shots, shatters nearby enemies, and strikes an unsealed boss. A missed route costs the bonus, and you can try the next one.
 - **Classic** is the 15-minute run with six bosses, golden obelisks, ghost duels, and optional Endless play.
 - **Daily** uses the same rules as Classic with one shared starting seed per UTC day.
 
 Rush gives you 15 chances to link a route. Sentinel, Hydra, and Void Prism arrive at 0:30, 1:30, and 2:30. Each retreats after 30 seconds. Defeat a boss within its window for a relic chest. Each link and boss defeat is worth 500 points. Surviving to 3:00 adds another 500.
 
 **Records** keeps five local scores for Rush and five for Classic and Daily together. Retry a saved seed with the original core. Previous daily seeds open in Classic. Rush uses the ghost roster for opponents and keeps its scores and duel results local.
+
+## Find your run's rule
+
+Fresh Rush and Classic runs shuffle through six rules before repeating while the page stays open. Daily and saved seeds keep their rule. Check the meter under your hull or pause to read the effect.
+
+| Rule | How to use it |
+| --- | --- |
+| Slipstream | Dash across incoming fire to leave a burning trail that eats shots. |
+| Dead Calm | Hold still for 1.2 seconds to release a piercing starburst. |
+| Star Forge | Pick up eight gems to launch three homing comets. |
+| Kinetic Return | Travel 500 m to launch a boomerang through the crowd. |
+| Close Call | Skim enemies to charge a shockwave that repels them and clears shots. |
+| Echo Colony | Plant a turret at your position every 15 kills. |
 
 ## Build a fusion
 
@@ -45,6 +58,27 @@ Choose two **different** shards from a row to fire a second weapon automatically
 Try **Thunderhead + Razor Orbit**. Each blade fires lightning on a dash, then deals double damage to slowed enemies. **Sunfall + Eventide** makes every collapsing well erupt into a ring of suns.
 
 Click or tap a recipe during a draft to pin it. Press `F` on the keyboard or `X` on a controller to cycle pins. The next draft or reroll reserves a regular shard offer for that recipe while an eligible part remains. Your current hand stays put. Click the pin again to clear it.
+
+## Choose an ascension
+
+At tier II, each fusion gets a bonus choice. Pick one of two forms or take the rare artifact on the third card. Taking the artifact keeps the original weapon and gives up its ascension for this run. Either way, you can still reach tier III and trigger the weapon's pair effects.
+
+![Gallery of the eight ascension effects rendered by the game's shaders](docs/ascensions.webp)
+
+| Fusion | First form | Second form |
+| --- | --- | --- |
+| Thunderhead | **Ball Lightning** hunts packs, chilling enemies and chaining bolts. | **Storm Grid** cuts through up to six directions at once. |
+| Razor Orbit | **Saturn** spins two blade rings in opposite directions. Dash to expand both. | **Star Sling** throws blades that cut again on return. Dash to relaunch them. |
+| Sunfall | **Solar Lance** sweeps a continuous beam through dense packs. | **Meteor Choir** sends explosions rippling out from each impact. |
+| Eventide | **Twin Horizons** tears enemies apart between two orbiting black holes. | **White Hole** blasts swarms away in expanding waves. |
+
+**Artifact vaults** open after your regular pick at ranks 4, 13, 25, 40 and 60. Choose one of three artifacts for free. Each vault has a one-in-five chance to offer a mythic, with a guaranteed mythic offer at rank 25. **Loaded Dice** adds a level to every future shard pick. **Forbidden Prism** unlocks Kaleidoscope, Afterimage Engine and Whiteout together.
+
+Try **Ball Lightning + Ice Nine** to shatter chilled enemies below 55% health. Or take **Twin Horizons + Grave Bloom** to draw enemies into the 170 m blast that follows every twelfth kill. Add **Meteor Choir** to light up each collapse.
+
+## Break a boss seal
+
+Each boss has a different pattern. When the countdown ends, be inside a mint ring or mid-dash. Success breaks the seal, removes part of the boss's health and opens a brief 1.75× damage window. Missing costs hull through your barrier and gives you another attempt. Strong builds can face up to three seals, and a single huge hit stops at the next seal.
 
 ## Controls
 

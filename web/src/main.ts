@@ -3,6 +3,8 @@
 
 import { coreIcon, Mode, MODES, setupDialogs, starfield, syncLobbySettings } from './lobby.js';
 import { createFusions, fusionReward, fusionSummary } from './fusions.js';
+import { ANOMALIES, FAMILIES, describeTreasure, treasureCard, treasureNames, treasureSummary } from './treasures.js';
+import { drawBossChallenge } from './bossChallenge.js';
 import { RiftOverlay } from './rifts.js';
 import init, { Game } from '../wasm/prism.js';
 import { Renderer, VisualQuality } from './renderer.js';
@@ -157,6 +159,7 @@ interface StoredRunSummary {
   synergies: string[];
   evolutions?: string[];
   topShards: StoredShard[];
+  loadout?: ReturnType<typeof treasureNames>;
 }
 
 const BEST_RUNS_STORAGE_KEY = 'prism.bestRuns.v1';
@@ -328,6 +331,10 @@ async function main(): Promise<void> {
   const levelupRankEl = getEl('levelup-rank');
   const levelupCardsEl = getEl('levelup-cards');
   const levelupFooterEl = getEl('levelup-footer');
+  const anomalyEl = getEl('anomaly');
+  const anomalyFill = getEl('anomaly-progress');
+  let phoenixUsed = false;
+  let reward: ReturnType<typeof describeTreasure> | undefined;
   const timerEl = getEl('timer');
   const waveLabelEl = getEl('wave-label');
   const endlessBadgeEl = getEl('endless-badge');
@@ -589,6 +596,9 @@ async function main(): Promise<void> {
         row.className = 'record-line';
         const info = rush ? `${r.links ?? 0} links` : r.daily ? 'Daily' : 'Classic';
         row.textContent = `${i + 1}.  ${formatTime(r.timeSeconds)}  ·  ${info}  ·  Rank ${r.peakRank}`;
+        if (r.loadout && typeof r.loadout.rule === 'string') {
+          row.append(document.createTextNode(' · ' + r.loadout.rule));
+        }
         const pts = document.createElement('strong');
         pts.textContent = r.score.toLocaleString() + ' pts';
         row.append(pts);
@@ -751,6 +761,7 @@ async function main(): Promise<void> {
     document.body.classList.toggle('aim-cursor-hidden', hide);
   };
 
+  let previousRule = -1;
   const startNewRun = (seed: number): void => {
     if (!autoStart || navigator.userActivation?.hasBeenActive) { ensureAudio(); audio.playUiSelect(); }
     playerCallsign = saveCallsign(callsignInputEl.value);
@@ -769,6 +780,8 @@ async function main(): Promise<void> {
     syncGhostsIntoWasm(game);
     resetWasmViews();
     resetHudCache();
+    phoenixUsed = false;
+    reward = undefined;
     overlay.clear();
     input.clearKeys();
     isStarted = true;
@@ -784,21 +797,30 @@ async function main(): Promise<void> {
     hudEl.classList.remove('hidden');
     aimHudEl.classList.add('shown');
     audio.duck(false);
-    const coreName = PRISM_CORES[selectedCore]!.name;
     sysBarLeftEl.textContent = MODES[mode].name;
-    if (!game.is_rush()) {
-      overlay.announce(
-        mode === 'daily' ? `DAILY · ${coreName}` : coreName,
-        PRISM_CORES[selectedCore]?.color ?? '#7df4ff',
-        'AUTO-FIRE ON · COLLECT DIAMONDS TO LEVEL UP',
-      );
-    }
+    const [rule, effect, color] = ANOMALIES[game.anomaly_id()]!;
+    anomalyEl.style.setProperty('--rule',color);
+    previousRule = game.anomaly_id();
+    anomalyEl.title = effect;
+    getEl('anomaly-name').textContent = rule;
+    overlay.announce(rule.toUpperCase(), color, effect);
     last = performance.now();
+  };
+
+  // Draw a complete cycle without replacement. Keep the anomaly encoded
+  // in the seed, so saved replays and Daily don't depend on this session.
+  const cycle: number[] = [];
+  const freshSeed = (): number => {
+    if (!cycle.length) cycle.push(...ANOMALIES.map((_,i) => i));
+    const candidates = cycle.filter(id => id !== previousRule || cycle.length === 1);
+    const id = candidates[Math.floor(Math.random()*candidates.length)]!;
+    cycle.splice(cycle.indexOf(id),1);
+    return Math.floor(Math.random()*Math.floor(0x100000000 / ANOMALIES.length))*ANOMALIES.length + id;
   };
 
   const launch = (): void => {
     if (mode === 'daily') daily = getDailySeedInfo();
-    const seed = mode === 'daily' ? daily.seed : ((Math.random() * 0xffffffff) >>> 0);
+    const seed = mode === 'daily' ? daily.seed : freshSeed();
     startNewRun(seed);
   };
   btnPlay.addEventListener('click', launch);
@@ -861,7 +883,7 @@ async function main(): Promise<void> {
         `<span>${MODES[mode].name} · ${escapeHtml(PRISM_CORES[game.prism_core()]?.name ?? 'PRISM CORE')} · #${game.seed()}</span>` +
         `<span>${formatCompact(dps)} DPS · PEAK ×${game.peak_kill_streak()}</span>` +
       `</div>` +
-      fusionSummary(game) + shardBars + synLine + evoLine + aimLine +
+      treasureSummary(game, true) + fusionSummary(game) + shardBars + synLine + evoLine + aimLine +
       `<div class="pause-perks">${OPTICAL_PERKS.map((perk, i) =>
         `<span style="color:${game.optical_stacks() >= [3, 7, 12, 20][i]! ? perk.color : '#8396b8'}">${[3, 7, 12, 20][i]} · ${escapeHtml(perk.name)}</span>`,
       ).join('')}</div>`;
@@ -986,13 +1008,29 @@ async function main(): Promise<void> {
     modalFocusIdx = 0;
 
     const isRelic = game.relic_chest_active();
+    const rewardType = game.level_choice_type(0);
+    const special = rewardType >= 3;
+    levelupEl.classList.toggle('special',special);
+    levelupEl.classList.toggle('vault',rewardType === 4);
+    levelupEl.scrollTop = 0;
     levelupEl.classList.toggle('relic-chest', isRelic);
     levelupTitleEl.textContent = isRelic
-      ? '★ RELIC CHEST · +2 SHARD LEVELS + FULL HULL RESTORE'
-      : 'REFRACTION UPGRADE · SELECT A SHARD';
+      ? `★ RELIC CHEST · +${game.shard_gain()} SHARD LEVELS + FULL HULL RESTORE`
+      : game.shard_gain() > 1 ? 'LOADED DICE · +2 SHARD LEVELS' : 'REFRACTION UPGRADE · SELECT A SHARD';
     levelupRankEl.textContent = isRelic ? 'RELIC CACHE' : `RANK ${game.rank()}`;
 
-    fusions.refresh(input.usingTouch(), input.hasGamepad());
+    if (special) {
+      const asc = rewardType === 3;
+      const family = FAMILIES[game.level_choice(0)>>1];
+      levelupTitleEl.textContent = asc ? 'WEAPON ASCENSION · CHOOSE ONCE' : `BONUS REWARD · RANK ${game.rank()}`;
+      levelupRankEl.textContent = asc ? family! : 'Artifact Vault';
+      levelupFooterEl.textContent = asc
+        ? 'Choose a permanent weapon form, or trade this ascension for the artifact. You keep the base weapon.'
+        : 'Take one artifact for the rest of this run. This bonus costs no shard levels.';
+      audio.playFusionUnlock(asc ? game.level_choice(0)>>1 : 2, 3);
+    } else {
+      fusions.refresh(input.usingTouch(), input.hasGamepad());
+    }
     const banishCharges = game.banish_charges();
 
     for (let slot = 0; slot < 3; slot++) {
@@ -1004,7 +1042,9 @@ async function main(): Promise<void> {
       card.className = 'shard-card';
       card.type = 'button';
 
-      if (offerType === 1) {
+      if (special) {
+        treasureCard(game, slot, card);
+      } else if (offerType === 1) {
         if (offerIdx >= EVOLUTIONS.length) continue;
         const meta = EVOLUTIONS[offerIdx]!;
         card.style.setProperty('--sc', meta.color);
@@ -1039,7 +1079,7 @@ async function main(): Promise<void> {
         if (offerIdx >= SHARDS.length) continue;
         const meta = SHARDS[offerIdx]!;
         const currentLevel = game.inventory_level(offerIdx);
-        const levelGain = isRelic ? 2 : 1;
+        const levelGain = game.shard_gain();
         const nextLevel = Math.min(6, currentLevel + levelGain);
         card.style.setProperty('--sc', meta.color);
 
@@ -1101,6 +1141,7 @@ async function main(): Promise<void> {
       levelupCardsEl.appendChild(card);
     }
 
+    if (special) { updateModalFocusVisual(); return; }
     const charges = game.reroll_charges();
     const rerollBtn = document.createElement('button');
     rerollBtn.className = 'prism-btn ghost';
@@ -1130,6 +1171,10 @@ async function main(): Promise<void> {
   // One reward can open the next draft synchronously. Rebuild all three
   // cards before accepting another input, including a queued relic chest.
   const takeDraft = (slot: number | null): void => {
+    if (game.level_choice_type(0) >= 3) {
+      if (slot === null) return;
+      reward = describeTreasure(game.level_choice_type(slot), game.level_choice(slot));
+    }
     if (slot === null) game.skip_level_up();
     else game.select_shard(slot);
     if (game.is_leveling_up()) renderLevelUpCards();
@@ -1139,6 +1184,10 @@ async function main(): Promise<void> {
         audio.playFusionUnlock(id,tier);
         overlay.announce(name, color, hint);
       });
+      if (reward) {
+        overlay.announce(reward.name.toUpperCase(), reward.color, reward.trait);
+        reward = undefined;
+      }
     }
   };
 
@@ -1228,6 +1277,7 @@ async function main(): Promise<void> {
       },
       synergies: activeSynergies,
       evolutions: activeEvolutions,
+      loadout: treasureNames(game),
       topShards: ownedShards.slice(0, 5).map(({ name, level }) => ({ name, level })),
     };
     const { runs, isNewBest, storageOk } = saveRunSummary(summary);
@@ -1258,7 +1308,7 @@ async function main(): Promise<void> {
     const leftCol =
       `<div>` +
         `<div class="recap-section-title">OPTICAL BUILD SPECTRUM</div>` +
-        fusionSummary(game) + spectrumBarsHtml + synRibbon + evoRibbon +
+        treasureSummary(game) + fusionSummary(game) + spectrumBarsHtml + synRibbon + evoRibbon +
         (game.is_rush()
           ? `<div class="recap-section-title" style="margin-top:14px">RIFT ROUTES · ${game.rush_links()} / 15 LINKED</div>` + rifts.recap()
           : `<div class="recap-section-title" style="margin-top:14px">RANK OVER TIME · ${timeStr}</div>` + buildRankSparklineSvg(game, t / 60)) +
@@ -1327,6 +1377,7 @@ async function main(): Promise<void> {
     lastRunTelemetryText =
       `PRISM ${MODES[mode].name} ${victory ? 'VICTORY' : 'RUN'} | ${playerCallsign} (${coreName}) | Seed #${game.seed()}${mode === 'daily' ? ` (Daily ${daily.dateLabel})` : ''}\n` +
       `Score: ${game.score()} | Time: ${timeStr} | Rank: ${game.rank()} | Kills: ${game.kills_total()} (Peak ×${peakStreak})\n` +
+      `Build · ${[summary.loadout!.rule,...summary.loadout!.branches,...summary.loadout!.artifacts].join(' / ')}\n` +
       `Avg DPS: ${Math.round(avgDps)} | Bosses: ${bossKills} | ${rush ? `Links: ${game.rush_links()}` : `Obelisks: ${obelisksCap}`} | Ghost Duels: ${duelsWon} (${opticalStacks} Optical Stacks)\n` +
       `Aim Tier: ${game.aim_tier()} (${aimAcc}% acc, Peak ×${game.peak_aim_combo()}) | Shards: ${shardText || 'none'}`;
   };
@@ -1403,7 +1454,7 @@ async function main(): Promise<void> {
         takeDraft(n - 1);
         e.preventDefault();
       } else if (e.key === 'f' || e.key === 'F') {
-        fusions.cycle();
+        if (game.level_choice_type(0) < 3) fusions.cycle();
         e.preventDefault();
       } else if (e.key === 'x' || e.key === 'X') {
         audio.playUiSelect();
@@ -1509,7 +1560,7 @@ async function main(): Promise<void> {
         audio.playUiSelect();
         takeDraft(modalFocusIdx);
       } else if (act === 'focus') {
-        fusions.cycle();
+        if (game.level_choice_type(0) < 3) fusions.cycle();
       } else if (act === 'reroll' && game.reroll_charges() > 0) {
         audio.playUiSelect();
         game.reroll_level_up();
@@ -1675,10 +1726,16 @@ async function main(): Promise<void> {
     }
 
     if (eventBits & AUDIO_OBELISK_CAPTURE) {
-      overlay.announce('RELIC CHEST', '#ffe875', '+2 SHARD LEVELS · FULL HEAL');
+      overlay.announce('RELIC CHEST', '#ffe875', `+${game.shard_gain()} SHARD LEVELS · FULL HEAL`);
     }
     if (eventBits & AUDIO_BOSS_SPAWN) {
-      overlay.announce(`WARNING · ${BOSS_NAMES[game.boss_kind_index()] ?? 'ANCIENT PRISM'}`, '#ffad5c', 'CLICK GLOWING WEAKPOINTS TO SHATTER BOSS ARMOR');
+      overlay.announce(`WARNING · ${BOSS_NAMES[game.boss_kind_index()] ?? 'ANCIENT PRISM'}`, '#ffad5c', 'ENTER A MINT RING OR DASH AT IMPACT');
+    }
+    anomalyFill.style.transform = `scaleX(${game.anomaly_charge()})`;
+    if (!phoenixUsed && game.phoenix_spent()) {
+      phoenixUsed = true;
+      audio.playFusionUnlock(2, 3);
+      overlay.announce('PHOENIX', '#ffa66a', 'Reborn · +50 max hull');
     }
     if (eventBits & AUDIO_SHIELD_BREAK) overlay.announce('SHIELD SHATTERED', '#ffe26a', 'BOSS CORE EXPOSED');
 
@@ -1942,6 +1999,8 @@ async function main(): Promise<void> {
         lookupGhost: (id: number) => ghostNet.getByIndex(id),
       },
     );
+
+    drawBossChallenge(overlayCanvas, game, viewW, viewH, shakeX, shakeY, renderer.getQuality() === 'reduced');
 
     fpsFrames++;
     if (now - fpsLast > 500) {

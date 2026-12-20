@@ -1,6 +1,7 @@
 //! Boss encounters: spawning, phase state machines, attacks, weakpoints, and boss damage.
 
 use super::*;
+pub(super) mod challenge;
 
 fn make_boss_shell(kind: BossKind, pos: Vec2, radius: f32, hp: f32, speed: f32, contact_damage: f32) -> Boss {
     Boss {
@@ -792,6 +793,7 @@ impl Game {
         }
 
         if activated {
+            self.begin_boss_trial();
             self.shake_amount += 12.0;
         }
         if phase_changed {
@@ -908,6 +910,7 @@ impl Game {
         let Some(boss) = self.boss.take() else {
             return;
         };
+        self.boss_trial = None;
 
         self.boss_kills += 1;
         self.boss_breather_timer = BOSS_POST_BREATHER;
@@ -1054,7 +1057,9 @@ impl Game {
             return None;
         }
         let shield_pos = Self::sentinel_shield_pos(boss, shield_idx);
-        boss.shield_hp[shield_idx] = (boss.shield_hp[shield_idx] - damage).max(0.0);
+        let before = boss.shield_hp[shield_idx];
+        boss.shield_hp[shield_idx] = (before - damage).max(0.0);
+        self.total_damage_dealt += before - boss.shield_hp[shield_idx];
         let just_broken = boss.shield_hp[shield_idx] <= 0.0;
         self.hit_flash_positions.push(shield_pos);
         Some((shield_pos, just_broken))
@@ -1072,10 +1077,17 @@ impl Game {
         hit_hydra_lobes: &mut [bool; 3],
         skip_sentinel_shield: Option<usize>,
     ) -> Option<(Vec2, bool)> {
+        let locked = self.boss_core_locked();
         let boss = self.boss.as_mut()?;
         if boss.state != BossState::Active || boss.hp <= 0.0 {
             return None;
         }
+        // While sealed the core cannot take damage, but Sentinel's orbiting
+        // shields are still valid targets for stripping before the burn.
+        if locked && boss.kind != BossKind::Sentinel {
+            return None;
+        }
+        let core_damage = damage * if boss.stun_timer > 0.0 { 1.75 } else { 1.0 };
 
         let ray_delta = nearest_globe_delta(start, end);
         let ray_len = ray_delta.length();
@@ -1118,19 +1130,13 @@ impl Game {
 
                 if let Some((s_shield, idx, shield_pos)) = best_shield {
                     if s_boss.is_none_or(|sb| s_shield <= sb) {
-                        boss.shield_hp[idx] = (boss.shield_hp[idx] - damage).max(0.0);
+                        let before = boss.shield_hp[idx];
+                        boss.shield_hp[idx] = (before - damage).max(0.0);
+                        self.total_damage_dealt += before - boss.shield_hp[idx];
                         let just_broken = boss.shield_hp[idx] <= 0.0;
                         self.hit_flash_positions.push(shield_pos);
                         return Some((shield_pos, just_broken));
                     }
-                }
-                if !*hit_boss_body
-                    && capsule_circle_intersect_globe(start, end, cap_half, boss.pos, boss.radius)
-                {
-                    *hit_boss_body = true;
-                    boss.hp -= damage;
-                    self.hit_flash_positions.push(boss.pos);
-                    return Some((boss.pos, false));
                 }
             }
             BossKind::Hydra => {
@@ -1166,25 +1172,32 @@ impl Game {
                 }
                 if let Some((_, i, lobe_pos)) = best_lobe {
                     hit_hydra_lobes[i] = true;
-                    boss.lobe_hp[i] = (boss.lobe_hp[i] - damage).max(0.0);
+                    let before = boss.lobe_hp[i];
+                    boss.lobe_hp[i] = (before - core_damage).max(0.0);
+                    let applied = before - boss.lobe_hp[i];
+                    boss.hp = boss.lobe_hp.iter().sum();
+                    self.credit_boss_damage(applied);
                     self.hit_flash_positions.push(lobe_pos);
                     return Some((lobe_pos, false));
                 }
+                return None;
             }
             BossKind::VoidPrism
             | BossKind::PrismLattice
             | BossKind::MirrorSovereign
-            | BossKind::ChronoEclipse => {
-                if !*hit_boss_body
-                    && capsule_circle_intersect_globe(start, end, cap_half, boss.pos, boss.radius)
-                {
-                    *hit_boss_body = true;
-                    let mult = if boss.stun_timer > 0.0 { 1.75 } else { 1.0 };
-                    boss.hp -= damage * mult;
-                    self.hit_flash_positions.push(boss.pos);
-                    return Some((boss.pos, false));
-                }
-            }
+            | BossKind::ChronoEclipse => {}
+        }
+        if !locked && !*hit_boss_body
+            && capsule_circle_intersect_globe(start, end, cap_half, boss.pos, boss.radius)
+        {
+            *hit_boss_body = true;
+            let pos = boss.pos;
+            let before = boss.hp;
+            boss.hp = (before - core_damage).max(0.0);
+            let applied = before - boss.hp;
+            self.credit_boss_damage(applied);
+            self.hit_flash_positions.push(pos);
+            return Some((pos, false));
         }
         None
     }
@@ -1248,17 +1261,22 @@ impl Game {
         end: Vec2,
         cap_half: f32,
         damage: f32,
-    ) {
+    ) -> bool {
         if let Some((impact, shield_broken)) =
             self.damage_boss_with_beam(start, end, cap_half, damage)
         {
             if shield_broken {
                 self.fire_shield_break_burst(impact);
             }
+            return true;
         }
+        false
     }
 
     pub(super) fn damage_boss_area(&mut self, origin: Vec2, radius: f32, damage: f32, boss_mult: f32) -> u32 {
+        if self.boss_core_locked() {
+            return 0;
+        }
         let Some(boss) = &mut self.boss else {
             return 0;
         };
@@ -1267,6 +1285,8 @@ impl Game {
         }
 
         let mut hits = 0;
+        let mut applied = 0.0;
+        let stun_mult = if boss.stun_timer > 0.0 { 1.75 } else { 1.0 };
         match boss.kind {
             BossKind::Hydra => {
                 for i in 0..3usize {
@@ -1279,9 +1299,9 @@ impl Game {
                         let falloff = (1.0 - d / radius.max(1.0)).clamp(0.0, 1.0);
                         let before = boss.lobe_hp[i];
                         boss.lobe_hp[i] = (before
-                            - damage * boss_mult * (0.45 + 0.55 * falloff))
+                            - damage * boss_mult * stun_mult * (0.45 + 0.55 * falloff))
                             .max(0.0);
-                        self.total_damage_dealt += before - boss.lobe_hp[i];
+                        applied += before - boss.lobe_hp[i];
                         self.hit_flash_positions.push(lp);
                         hits += 1;
                     }
@@ -1296,15 +1316,15 @@ impl Game {
                 let d = globe_distance(boss.pos, origin);
                 if d <= radius + boss.radius {
                     let falloff = (1.0 - d / radius.max(1.0)).clamp(0.0, 1.0);
-                    let stun_mult = if boss.stun_timer > 0.0 { 1.75 } else { 1.0 };
                     let before = boss.hp.max(0.0);
                     boss.hp -= damage * boss_mult * stun_mult * (0.45 + 0.55 * falloff);
-                    self.total_damage_dealt += before - boss.hp.max(0.0);
+                    applied += before - boss.hp.max(0.0);
                     self.hit_flash_positions.push(boss.pos);
                     hits += 1;
                 }
             }
         }
+        self.credit_boss_damage(applied);
         hits
     }
 }

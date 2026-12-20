@@ -101,6 +101,8 @@ pub enum EnemyState {
 
 #[derive(Clone)]
 pub struct Enemy {
+    /// Actual health on spawn, including variant and escort modifiers.
+    pub spawn_hp: f32,
     pub pos: Vec2,
     pub radius: f32,
     pub hp: f32,

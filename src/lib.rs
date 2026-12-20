@@ -440,11 +440,24 @@ impl Game {
     pub fn seed(&self) -> u32 {
         self.inner.seed()
     }
+    pub fn anomaly_id(&self) -> u8 {
+        self.inner.anomaly_id()
+    }
+    pub fn anomaly_charge(&self) -> f32 {
+        self.inner.anomaly_charge()
+    }
     pub fn is_leveling_up(&self) -> bool {
         self.inner.is_leveling_up()
     }
 
-    /// Offer type for the given choice slot: 0 = shard, 1 = evolution, -1 = empty.
+    /// A fusion's permanent branch. Zero is the base weapon, 1 and 2 are its two paths.
+    pub fn ascension(&self, id: u8) -> u8 { self.inner.ascension(id) }
+    pub fn traded_weapons(&self) -> u8 { self.inner.traded_weapons() }
+    pub fn artifact_bits(&self) -> u32 { self.inner.artifact_bits() }
+    pub fn phoenix_spent(&self) -> bool { self.inner.phoenix_spent() }
+    pub fn shard_gain(&self) -> u8 { self.inner.shard_gain() }
+
+    /// -1 empty, 0 shard, 1 evolution, 2 overclock, 3 ascension, 4 artifact.
     pub fn level_choice_type(&self, slot: u8) -> i32 {
         self.inner.level_choice_type(slot)
     }
@@ -555,6 +568,46 @@ impl Game {
 
     pub fn boss_active(&self) -> bool {
         self.inner.boss_active()
+    }
+
+    pub fn boss_trial_phase(&self) -> u8 {
+        self.inner.boss_trial_phase()
+    }
+
+    pub fn boss_trial_round(&self) -> u8 {
+        self.inner.boss_trial_round()
+    }
+
+    pub fn boss_trial_rounds(&self) -> u8 {
+        self.inner.boss_trial_rounds()
+    }
+
+    pub fn boss_trial_left(&self) -> f32 {
+        self.inner.boss_trial_left()
+    }
+
+    pub fn boss_trial_progress(&self) -> f32 {
+        self.inner.boss_trial_progress()
+    }
+
+    pub fn boss_trial_safe(&self) -> bool {
+        self.inner.boss_trial_safe()
+    }
+
+    pub fn boss_zone_x(&self, index: u8) -> f32 {
+        self.inner.boss_sanctuary(index).center.x
+    }
+
+    pub fn boss_zone_y(&self, index: u8) -> f32 {
+        self.inner.boss_sanctuary(index).center.y
+    }
+
+    pub fn boss_zone_radius(&self, index: u8) -> f32 {
+        self.inner.boss_sanctuary(index).radius
+    }
+
+    pub fn boss_zone_inner(&self, index: u8) -> f32 {
+        self.inner.boss_sanctuary(index).inner
     }
 
     pub fn boss_kind_index(&self) -> i32 {

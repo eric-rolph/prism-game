@@ -51,7 +51,7 @@ void main() {
 
   // Rings need minimal extra padding; soft/glowing shapes get wider halo headroom.
   float pad = int(a_shape) == 4 ? 1.35 : 2.0;
-  if (a_shape >= 8.0 && a_shape < 12.0) pad = 1.16;
+  if ((a_shape >= 8.0 && a_shape < 12.0) || a_shape >= 22.0) pad = 1.16;
   if (a_shape == 0.0 && a_radius > 6.0) pad = 1.41;
   float scaledR = a_radius * pad * sqrt(foreshorten);
 
@@ -65,7 +65,7 @@ void main() {
   v_glow   = a_glow;
   v_shape  = a_shape;
   v_forward = dist > 0.0001 ? -rel / dist : vec2(0.0, -1.0);
-  if ((a_shape < 8.0 || a_shape >= 12.0) && fract(a_shape) > 0.0) {
+  if ((a_shape < 8.0 || (a_shape >= 12.0 && a_shape < 22.0)) && fract(a_shape) > 0.0) {
     float a = (fract(a_shape) - 0.5) * 6.411414;
     v_forward = vec2(cos(a), sin(a));
   }
@@ -178,7 +178,85 @@ vec4 fusion(int id, vec2 p, float d, float t, float px) {
   float envelope = 1.0 - smoothstep(0.98, 1.16, d);
   float energy = (0.56 + 0.22 * min(v_glow, 4.0)) * mix(0.46, 1.0, u_detail);
 
-  if (id == 8) {
+  if (id == 22) {
+    // Ball Lightning. Three turbulent plasma arcs enclosing a molten core.
+    vec2 spin = rot2(u_time * 1.35) * p;
+    vec3 gas = field(spin * 0.45 + vec2(0.57, 0.34));
+    float r = d + (gas.y - 0.5) * 0.13 + (gas.b - 0.5) * 0.052;
+    float cage = filament(r - 0.73, px) + 0.42 * filament(r - 0.79, px);
+    float path = a * 3.0 - u_time * 3.3 + d * 3.6 + gas.g * 4.2 + gas.b;
+    float bolt = filament(sin(path) * d, px * 2.4) * (1.0 - smoothstep(0.67, 0.84, d));
+    float core = exp(-d * d * 21.0);
+    float glass = exp(-abs(r - 0.66) * 6.0);
+    color = vec3(0.05,0.25,1.0) * (glass * (0.22 + gas.b) + core);
+    color += vec3(0.12,1.0,1.4) * (cage + bolt + filament(r - 0.27, px));
+    color += vec3(1.3,1.9,2.1) * (core + 0.65 * bolt * bolt);
+    mask = 0.34 * (1.0 - smoothstep(0.58,0.76,d));
+  } else if (id == 23) {
+    // Storm Grid. Six crystalline electrodes growing from one discharge.
+    float front = 1.0 - 0.78 * pow(1.0 - t, 3.0);
+    vec2 q = rot2(0.5 * t) * p;
+    float volt = (field(q * 0.42 + 0.17 * t).g - 0.5) * 0.27;
+    float facet = abs(sdHexagon(q, front * 0.78));
+    float edge = filament(facet, px) * (0.32 + 0.68 * abs(cos(a * 3.0 - 1.5 * t)));
+    float axis = abs(sin(a * 3.0 - 1.5 * t)) * d;
+    float spine = filament(axis + volt, 2.1 * px);
+    float fork = filament(axis - abs(d - 0.55) * 0.76 - volt, 1.6 * px);
+    float gate = 1.0 - smoothstep(front * 0.79, front, d);
+    color = vec3(0.1,0.44,1.0) * gate * (spine + fork + exp(-d * 5.0));
+    color += vec3(0.32,1.0,1.3) * (edge + gate * (spine + 0.35 * fork));
+    color += vec3(1.2,1.7,1.7) * (exp(-d * d * 34.0) + spine * edge);
+    envelope *= 1.0 - smoothstep(0.28,1.0,t);
+  } else if (id == 24) {
+    // Saturn. Gilded hooked teeth chase a hexagonal amethyst bearing.
+    float u = fract(0.795775 * a + t * 3.0);
+    float tip = 0.49 + 0.49 * u;
+    float tooth = d - tip;
+    float blade = 1.0 - smoothstep(0.0,px,abs(tooth) - 0.24 * (1.0 - u));
+    float lip = filament(tooth - 0.24 * (1.0 - u),px);
+    float hex = sdHexagon(rot2(6.283185 * t) * p, 0.32);
+    color = vec3(0.46,0.10,1.0) * (blade * (0.3 + u) + 0.7 * filament(d - 0.89,px));
+    color += vec3(1.0,0.46,0.11) * (filament(hex,px) + 1.25 * u * lip);
+    color += vec3(1.2,0.94,1.5) * (u * u * lip + exp(-d*d*72.0));
+    mask = 0.6 * blade;
+  } else if (id == 25) {
+    // Star Sling. Opposite crescent cutters surrounding a four-point star.
+    vec2 q = rot2(12.56637 * t) * p;
+    vec2 k = abs(q);
+    float star = max(k.x,k.y) + 2.2 * min(k.x,k.y) - 0.71;
+    float slash = abs(q.y - 0.46 * q.x) - 0.72 + 0.75 * d * d;
+    float cut = max(abs(slash) - 0.075, d - 1.0);
+    float steel = 1.0 - smoothstep(0.0,px,min(cut,star));
+    float glint = filament(star,2.2 * px);
+    color = vec3(0.60,0.07,1.0) * (steel + 0.8 * filament(d-0.77,px));
+    color += vec3(1.0,0.18,0.62) * (filament(cut,px) + 0.7 * glint);
+    color += vec3(1.3,1.1,1.6) * (0.72 * glint + exp(-d*d*28.0));
+    mask = 0.7 * steel;
+  } else if (id == 26) {
+    // Solar Lance ignition lens. Interleaved triangle apertures.
+    vec2 q = rot2(6.283185 * t) * p;
+    float frame = min(abs(sdTriangle(q,0.75)),abs(sdTriangle(-q,0.75)));
+    float plasma = filament(frame,px) + filament(d - 0.86,px);
+    float star = exp(-d * d * 5.0);
+    color = vec3(1.4,0.26,0.02) * (plasma + star);
+    color += vec3(1.3,0.9,0.26) * (star * star + plasma * plasma * 0.52);
+  } else if (id == 29) {
+    // White Hole. Thin spectral pressure fronts with an empty center.
+    // The three expanding discs overlap, so reject inactive pixels early.
+    float front = 1.0 - 0.90 * pow(1.0 - t, 3.0);
+    float edge = d - front;
+    if (edge < -0.21 || edge > 0.10) discard;
+    vec3 ripple = field(p * 0.42 + 0.5 * t);
+    float wake = exp(-abs(edge + 0.042) * 21.0) * ripple.z;
+    envelope *= smoothstep(-0.21,-0.12,edge) * (1.0 - smoothstep(0.03,0.1,edge));
+    float lead = filament(edge,0.004);
+    float echo = filament(edge + 0.058 + ripple.g * 0.04,0.0035);
+    float diffraction = pow(max(0.0,cos(a * 44.0 - 12.0 * t)),6.0);
+    color = vec3(0.95,0.07,0.72) * (wake + lead);
+    color += vec3(0.22,0.50,1.25) * (echo + wake * diffraction);
+    color += vec3(1.4,1.2,1.4) * lead * (0.4 + diffraction);
+    envelope *= 1.0 - smoothstep(0.32,1.0,t);
+  } else if (id == 8) {
     // Thunderhead. Distort an angular array of leaders, then fork each
     // channel after the initial strike and spread ice over the impact rim.
     vec3 ice = field(0.25 + p * 0.39 + 0.07 * t);
@@ -212,7 +290,7 @@ vec4 fusion(int id, vec2 p, float d, float t, float px) {
     color += vec3(0.39, 0.12, 0.72) * filament(d - 0.83, px) * (0.24 + 0.37 * turn);
     color += vec3(0.65, 0.36, 1.0) * filament(blade + width, px) * (1.0 - turn);
     mask = 0.43 * steel;
-  } else if (id == 10) {
+  } else if (id == 10 || id == 27) {
     // Sunfall. The shock front outruns a billowing, differentially rotating
     // shell. Its hot edge cools to ember-red as the star collapses.
     float front = 0.18 + 0.82 * (1.0 - pow(1.0 - t, 3.0));
@@ -229,6 +307,14 @@ vec4 fusion(int id, vec2 p, float d, float t, float px) {
     color = vec3(1.0, 0.065, 0.005) * (convection * 1.22 + corona * 0.64);
     color += vec3(1.0, 0.46, 0.045) * (convection * convection + shock + corona);
     color += vec3(1.20, 0.93, 0.46) * (1.7 * core + 0.62 * shock * shock);
+    if (id == 27) {
+      // Meteor Choir: angular shrapnel races the shockwave.
+      float arc = fract(1.432394 * a + 0.37 * t);
+      float shard = abs(arc - 0.5) * 0.37 + abs(d - front * 0.91) * 0.31;
+      float trail = exp(-shard * 34.0);
+      color *= vec3(0.82,0.48,0.39);
+      color += vec3(1.6,0.85,0.20) * (trail * 2.5 + 0.55 * shock);
+    }
     envelope *= 1.0 - smoothstep(0.31, 1.0, t);
   } else {
     // Eventide. A tilted accretion disk curves over the far side of the
@@ -254,6 +340,13 @@ vec4 fusion(int id, vec2 p, float d, float t, float px) {
     color += vec3(0.82, 0.08, 1.0) * (diskLight + band) * shadow;
     color += vec3(1.4, 0.54, 1.10) * (orbit + band * band * shadow);
     mask = 0.98 * silhouette + 0.26 * falloff * (1.0 - silhouette);
+    if (id == 28) {
+      // Twin Horizons: violet photon shell and cyan precession ring.
+      float tilt = length((rot2(t * 2.1 + 0.55) * p) * vec2(1.0,3.1));
+      float satellite = filament(tilt - r * 3.4,px * 1.68);
+      color.b *= 1.4;
+      color += vec3(0.18,0.86,1.2) * satellite * (1.0 - silhouette);
+    }
     float release = smoothstep(0.0, 0.13, burst);
     mask *= 1.0 - release;
     color *= 1.0 - release;
@@ -344,7 +437,7 @@ void main() {
   float mask = 0.0;
   vec3 emission = vec3(0.0);
 
-  if (shape >= 8 && shape < 12) {
+  if ((shape >= 8 && shape < 12) || shape >= 22) {
     fragColor = fusion(shape, v_uv, d, fract(v_shape), aa * 1.38);
     return;
   }
@@ -552,6 +645,7 @@ void main() {
   float pad = a_thickness * 2.75 + 9.0;
   if (a_thickness <= 1.01 && a_glow < 0.60) pad = 4.6;
   if (u_detail < 0.5) pad *= 0.75;
+  if (a_glow < 0.0) pad = a_thickness * 0.64;
   float along = (a_quad.x * 0.5 + 0.5) * len + a_quad.x * pad;
   float side  = a_quad.y * pad;
 
@@ -597,6 +691,40 @@ void main() {
   float dist = length(q);
   if (dist >= v_pad) discard;
   float r = max(v_thickness * 0.5, 0.52);
+  if (v_glow < 0.0) {
+    // Sustained fusion beams are tagged by the simulation and use their
+    // physical damage width. Keep the player and the tips visible.
+    float along = clamp(v_uv.x / max(1.0,v_len),0.0,1.0);
+    float gate = smoothstep(0.0,0.08,min(along,1.0-along));
+    float phase = v_uv.x * 0.038 - u_time * 11.0;
+    float y = v_uv.y / r;
+    gate *= 1.0 - smoothstep(0.97,1.27,abs(y));
+    vec3 light;
+    if (v_glow > -1.5) {
+      float twist = sin(phase + 0.22 * sin(phase * 1.8)) * 0.64;
+      float inner = exp(-abs(y) * 4.6);
+      float pulse = 0.5 + 0.5 * sin(phase * 1.9);
+      float rope = exp(-abs(abs(y) - abs(twist)) * 17.0);
+      float arc = sin(v_uv.x * 0.084 - u_time * 19.0 + sin(phase));
+      float braid = exp(-abs(y - 0.78 * arc) * 36.0);
+      float ripple = exp(-abs(abs(y) - 0.90 - 0.05 * sin(phase * 3.0)) * 26.0);
+      light = vec3(1.1,0.08,0.003) * (0.45 * exp(-abs(y)*1.7) + ripple * pulse);
+      light += vec3(1.1,0.48,0.01) * (inner + rope * (0.33 + 0.67 * pulse));
+      light += vec3(0.95,0.72,0.13) * braid * pulse;
+      light += vec3(1.3,1.0,0.55) * inner * inner * (0.75 + pulse);
+    } else {
+      float wave = abs(2.0 * along - 1.0) * 9.0 + u_time * 8.0;
+      float voids = smoothstep(0.06,0.26,abs(along - 0.5));
+      float braid = exp(-abs(abs(y) - abs(0.66 * sin(wave))) * 14.0);
+      float pulse = exp(-abs(y) * 11.0);
+      light = vec3(0.41,0.10,0.99) * (0.56 * braid + exp(-abs(y) * 3.0) * 0.66);
+      light += vec3(1.1,0.16,0.84) * (pulse + braid * (0.55 + 0.43 * cos(wave)));
+      light += vec3(1.2,0.91,1.1) * pulse * pulse;
+      light *= 0.24 + 0.76 * voids;
+    }
+    fragColor = vec4(light * gate * v_color.a * mix(0.44,0.86,u_detail),0.0);
+    return;
+  }
   float feather = 1.0 - smoothstep(v_pad * 0.61, v_pad, dist);
   float center = 1.0 - smoothstep(0.0, max(1.08, 0.52 * r + 0.42), dist);
   float strength = min(v_glow * 0.38, 1.0);

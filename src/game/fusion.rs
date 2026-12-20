@@ -51,10 +51,7 @@ impl Game {
         };
         let mut inv = self.inventory.clone();
         if let Some(Some(UpgradeOffer::Shard(k))) = self.level_choices.get(slot as usize) {
-            inv.upgrade(*k);
-            if self.relic_chest_active {
-                inv.upgrade(*k);
-            }
+            for _ in 0..self.shard_gain() { inv.upgrade(*k); }
         }
         tier(&inv, recipe)
     }
@@ -90,7 +87,7 @@ impl Game {
     }
 
     pub fn focus_fusion(&mut self, id: i32) {
-        if self.leveling_up {
+        if self.leveling_up && !self.bonus_hand() {
             self.fusion.focus = (id >= 0 && self.focusable(id as usize)).then_some(id as usize);
         }
     }

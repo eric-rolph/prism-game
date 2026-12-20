@@ -9,6 +9,8 @@ pub(super) const UPGRADE_PICK_SHARD: u8 = 0;
 pub(super) const UPGRADE_PICK_EVOLUTION: u8 = 1;
 pub(super) const UPGRADE_PICK_SKIP: u8 = 2;
 pub(super) const UPGRADE_PICK_OVERCLOCK: u8 = 3;
+pub(super) const UPGRADE_PICK_ASCENSION: u8 = 4;
+pub(super) const UPGRADE_PICK_ARTIFACT: u8 = 5;
 
 pub(super) const PLAYER_SPEED: f32 = 340.0;
 pub(super) const PLAYER_RADIUS: f32 = 6.0;

@@ -168,6 +168,7 @@ impl Game {
             let phase_step_lvl = self.inventory.level(ShardKind::PhaseStep) as f32;
             self.jump_timer = JUMP_DURATION * (1.0 + phase_step_lvl * 0.35);
             self.emit_dash_blast(dash_start_pos, dir);
+            self.artifact_dash(dash_start_pos);
             // Phase Step L3+: leave a brief particle afterimage at the start position.
             if phase_step >= 3 {
                 for _ in 0..8 {
@@ -297,7 +298,11 @@ impl Game {
             self.maybe_spawn_void_prism();
             self.maybe_spawn_endless_boss();
         }
+        // A dash, rift burst or precision shot can hit before the boss AI
+        // checks for destroyed Hydra lobes. Commit the same seal floors here.
+        self.reconcile_boss_trial();
         self.update_boss(dt);
+        self.advance_boss_trial(dt);
         self.update_void_shockwaves(dt);
         if !rush {
             self.update_obelisk(dt);
@@ -900,7 +905,7 @@ impl Game {
         }
 
         // Player death check (early, before beams fire).
-        if self.player.hp <= 0.0 {
+        if self.player.hp <= 0.0 && !self.phoenix_rescue() {
             self.finish_player_death();
             return;
         }
@@ -911,6 +916,7 @@ impl Game {
         if self.fire_timer <= 0.0 {
             if self.fire_primary() {
                 self.fire_timer += self.effective_beam_cooldown();
+                self.artifact_salvo();
                 // 20-Stack Optical Milestone: SPECTRAL OVERCLOCK fires a synchronized precision lance every 4th salvo!
                 if self.optical_stacks >= 20 && self.aim_active {
                     self.spectral_salvo_counter += 1;
@@ -958,11 +964,12 @@ impl Game {
         }
 
         self.update_extra_weapons(dt);
+        self.update_artifacts(dt);
+        self.update_anomaly(dt);
         self.update_fusions(dt);
         self.update_aim_trainer(dt, raw_dt, deadeye_was_active);
-        // A sniper can land a lethal shot after the contact check, including
-        // on the last frame of the score attack.
-        if rush && self.player.hp <= 0.0 {
+        // Resolve sniper fatalities before gem or rank healing in every mode.
+        if self.player.hp <= 0.0 && !self.phoenix_rescue() {
             self.finish_player_death();
             return;
         }
@@ -1313,6 +1320,7 @@ impl Game {
             let gained = ((collected_xp as f32) * xp_mult).round().max(collected_xp as f32) as u32;
             self.xp += gained;
             self.gems_collected += collected_count;
+            self.artifact_gems(collected_count);
             self.audio_gem_count += collected_count;
             self.check_for_level_up();
         }
@@ -1355,6 +1363,7 @@ impl Game {
             self.hit_stop_pulse = self.hit_stop_pulse.max(0.42);
             self.screen_flash = self.screen_flash.max(0.24);
         }
+        self.reconcile_boss_trial();
         if self
             .boss
             .as_ref()

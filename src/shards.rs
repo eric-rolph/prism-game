@@ -106,6 +106,8 @@ pub enum UpgradeOffer {
     Shard(ShardKind),
     Evolution(EvolutionKind),
     Overclock(OverclockKind),
+    Ascension(u8),
+    Artifact(u8),
 }
 
 impl ShardKind {

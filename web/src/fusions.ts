@@ -1,3 +1,4 @@
+import { branchName } from './treasures.js';
 import type { Game } from '../wasm/prism.js';
 
 const ROMAN = ['', 'I', 'II', 'III'];
@@ -39,7 +40,7 @@ function linkText(id: number): string {
 export function fusionSummary(game: Game): string {
   const weapons = WEAPONS.map(({name,color}, id) => {
     const tier = game.fusion_tier(id);
-    return tier ? `<span style="color:${color}">${icon(id)} ${name} ${ROMAN[tier]}</span>` : '';
+    return tier ? `<span style="color:${color}">${icon(id)} ${branchName(game,id) || name} ${ROMAN[tier]}</span>` : '';
   }).join('');
   if (!weapons) return '';
   const links = [0,2].filter(id => game.fusion_tier(id) && game.fusion_tier(id+1))
@@ -55,14 +56,17 @@ export function fusionReward(game: Game, slot: number): string {
       const recipe = [0,1,2].map(s => game.fusion_ingredient(id,s));
       const kind = game.level_choice(slot);
       if (!recipe.includes(kind)) return '';
-      const gain = Math.min(6 - game.inventory_level(kind), game.relic_chest_active() ? 2 : 1);
+      const gain = Math.min(6 - game.inventory_level(kind), game.shard_gain());
+      const branch = branchName(game,id);
       const sum = recipe.reduce((n,k) => n+game.inventory_level(k),gain);
-      return `<div class="fusion-reward" style="--fc:${color}"><b>${icon(id)} ${name} III · ${sum}/8</b>${effects[2]}</div>`;
+      return `<div class="fusion-reward" style="--fc:${color}"><b>${icon(id)} ${branch || name} III · ${sum}/8</b>${branch ? "Upgrade the ascended weapon" : effects[2]}</div>`;
     }
+    const branch = branchName(game,id);
+    if (branch) return `<div class="fusion-reward" style="--fc:${color}"><b>${icon(id)} ${branch} III</b>Maximum power</div>`;
     const link = tier === 1 && game.fusion_tier(id ^ 1);
     return `<div class="fusion-reward" style="--fc:${color}">
       <b>${icon(id)} ${name} ${ROMAN[tier]}</b>
-      ${effects[tier-1]}${link ? `<em>${linkText(id)}</em>` : ''}
+      ${tier >= 2 && game.fusion_tier(id) < 2 ? "Choose a permanent evolution or artifact" : effects[tier-1]}${link ? `<em>${linkText(id)}</em>` : ''}
     </div>`;
   }).join('');
 }
@@ -95,7 +99,9 @@ export function createFusions(current: () => Game, shards: {name:string}[], sele
     const tier = g.fusion_tier(id);
     const state = tier === 3 ? 'Max' : !g.can_focus_fusion(id) ? 'Banished' : g.fusion_focus() === id ? 'Pinned' : 'Next';
     const pair = WEAPONS[id^1]!.name;
-    tip.innerHTML = `<b style="color:${color}">${state} · ${effects[Math.min(2,tier)]}</b>
+    const branch = branchName(g,id);
+    const preview = branch || (tier === 1 ? 'Ascend or take an artifact' : effects[Math.min(2,tier)]);
+    tip.innerHTML = `<b style="color:${color}">${state} · ${preview}</b>
       <span> + ${pair} <i>·</i> ${linkText(id)}</span>`;
   }
 
@@ -107,6 +113,10 @@ export function createFusions(current: () => Game, shards: {name:string}[], sele
       const tier = game.fusion_tier(id);
       const parts = ingredients(id);
       const sum = parts.reduce((n,k) => n+game.inventory_level(k),0);
+      const branch = branchName(game,id);
+      btn.querySelector('strong')!.textContent = branch || WEAPONS[id]!.name;
+      const traded = !!(game.traded_weapons() & (1<<id));
+      btn.title = traded ? 'Kept the base weapon in exchange for an artifact.' : branch ? WEAPONS[id]!.name + ' ascension' : '';
       btn.setAttribute('aria-pressed', String(pin === id));
       btn.setAttribute('aria-disabled',String(!game.can_focus_fusion(id)));
       const names = parts.map(k => `${shards[k]!.name} level ${game.inventory_level(k)}`).join(', ');
@@ -144,7 +154,9 @@ export function createFusions(current: () => Game, shards: {name:string}[], sele
       if (tier <= announced[id]!) return;
       announced[id] = tier;
       const link = tier === 1 && g.fusion_tier(id^1);
-      onUnlock(id,tier,`${name.toUpperCase()} ${ROMAN[tier]}`,color,link ? linkText(id) : effects[tier-1]!);
+      const branch = branchName(g,id);
+      if (branch && tier === 2) return;
+      onUnlock(id,tier,`${(branch || name).toUpperCase()} ${ROMAN[tier]}`,color,branch ? 'Maximum power' : link ? linkText(id) : effects[tier-1]!);
     });
   }
 

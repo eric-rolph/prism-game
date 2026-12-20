@@ -9,6 +9,8 @@ impl Game {
         self.beam_buf.clear();
         self.popup_buf.clear();
         self.aim_target_buf.clear();
+        self.draw_artifacts();
+        self.draw_anomaly();
         self.draw_fusions();
 
         // Pack Pink Ghost Player Snipers + Aim-Trainer Targets for WebGL2 bloom & 2D sniper gauges!
@@ -1125,6 +1127,7 @@ impl Game {
 
             // Universal Orbiting Boss Weakpoint Core (Weakpoint Sight @3+ Optical Stacks, or Sentinel/VoidPrism)!
             if boss.state == BossState::Active
+                && !self.boss_core_locked()
                 && boss.weakpoint_cooldown <= 0.0
                 && (self.optical_stacks >= 3
                     || matches!(boss.kind, BossKind::Sentinel | BossKind::VoidPrism))

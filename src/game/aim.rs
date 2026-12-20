@@ -6,6 +6,11 @@ use super::*;
 // Keep the target, not just its center, inside the aimable area.
 const GHOST_MARGIN: f32 = 38.0;
 
+enum BossShot {
+    Interrupt,
+    Critical,
+}
+
 impl Game {
     pub(super) fn update_aim_trainer(&mut self, dt: f32, raw_dt: f32, deadeye_was_active: bool) {
         let clicked = self.aim_clicked;
@@ -55,6 +60,7 @@ impl Game {
             if candidate.is_none() {
                 if let Some(boss) = &self.boss {
                     if boss.state == BossState::Active
+                        && !self.boss_core_locked()
                         && globe_distance(aim_world, boss.pos) <= boss.radius + 42.0
                     {
                         candidate = Some(boss.pos);
@@ -211,6 +217,7 @@ impl Game {
             if let Some(boss) = &self.boss {
                 if boss.state == BossState::Active {
                     if (self.optical_stacks >= 3 || matches!(boss.kind, BossKind::Sentinel | BossKind::VoidPrism))
+                        && !self.boss_core_locked()
                         && boss.weakpoint_cooldown <= 0.0
                         && globe_distance(aim_world, Self::boss_weakpoint_pos(boss)) <= 24.0 * (hitbox_mult / 1.28)
                     {
@@ -372,12 +379,15 @@ impl Game {
             }
 
             // 4b. Check interactive Boss Weakpoint / Lattice Relay / Mirror Sovereign Counter / Lunar Prism clicks!
-            if self.try_snipe_boss_mechanic(aim_world, hitbox_mult) {
+            if let Some(shot) = self.try_snipe_boss_mechanic(aim_world, hitbox_mult) {
+                self.aim_fire_cooldown = 0.07;
+                if matches!(shot, BossShot::Interrupt) {
+                    return;
+                }
                 self.aim_shots += 1;
                 self.aim_hits += 1;
                 self.aim_combo += 1;
                 self.peak_aim_combo = self.peak_aim_combo.max(self.aim_combo);
-                self.aim_fire_cooldown = 0.07;
                 self.audio_event_bits |= AUDIO_WEAKPOINT_CRIT;
                 self.add_overdrive_charge(0.18);
                 self.add_surge_energy(1.15, SURGE_HOLD_COMPLETE);
@@ -670,7 +680,7 @@ impl Game {
                 self.deadeye_locks.push(p);
             }
             if let Some(boss) = &self.boss {
-                if boss.state == BossState::Active {
+                if boss.state == BossState::Active && !self.boss_core_locked() {
                     self.deadeye_locks.push(boss.pos);
                 }
             }
@@ -726,7 +736,8 @@ impl Game {
         }
     }
 
-    fn try_snipe_boss_mechanic(&mut self, aim_world: Vec2, hitbox_mult: f32) -> bool {
+    fn try_snipe_boss_mechanic(&mut self, aim_world: Vec2, hitbox_mult: f32) -> Option<BossShot> {
+        let locked = self.boss_core_locked();
         let dmg_base = (220.0 + self.rank as f32 * 30.0 + self.aim_tier as f32 * 38.0)
             * self.build_power_scale()
             * self.global_damage_mult()
@@ -740,8 +751,8 @@ impl Game {
         let mut boss_burst_pos: Option<Vec2> = None;
 
         if let Some(boss) = &mut self.boss {
-            if boss.state != BossState::Active {
-                return false;
+            if boss.state != BossState::Active || boss.hp <= 0.0 {
+                return None;
             }
             // 1. PrismLattice spoke Relay Node click -> shorts out that laser spoke & staggers!
             if boss.kind == BossKind::PrismLattice {
@@ -751,10 +762,8 @@ impl Game {
                         let rp = Self::lattice_relay_pos(boss, i);
                         if globe_distance(aim_world, rp) <= reach_pad {
                             boss.spoke_disabled[i] = 5.5;
-                            let dealt = dmg_base * 3.0;
-                            boss.hp -= dealt;
                             hit_pos = Some(rp);
-                            dealt_val = dealt;
+                            dealt_val = dmg_base * 3.0;
                             boss_burst_pos = Some(rp);
                             break;
                         }
@@ -764,18 +773,17 @@ impl Game {
             // 2. MirrorSovereign counter-snipe while charging -> shatters clones & STAGGERS 3.0s!
             if hit_pos.is_none()
                 && boss.kind == BossKind::MirrorSovereign
+                && (!locked || boss.aim_charge > 0.05)
                 && globe_distance(aim_world, boss.pos) <= boss.radius + 16.0
             {
                 let bonus = if boss.aim_charge > 0.05 { 3.5 } else { 2.0 };
-                let dealt = dmg_base * bonus;
-                boss.hp -= dealt;
                 if boss.aim_charge > 0.05 {
                     boss.aim_charge = 0.0;
                     boss.stun_timer = 3.0;
                     boss_burst_pos = Some(boss.pos);
                 }
                 hit_pos = Some(boss.pos);
-                dealt_val = dealt;
+                dealt_val = dmg_base * bonus;
             }
             // 3. ChronoEclipse Lunar Curtain prism detonation -> carves safe pocket & reflects 4% max HP!
             if hit_pos.is_none() && boss.kind == BossKind::ChronoEclipse && boss.phase == 1 {
@@ -785,10 +793,8 @@ impl Game {
                     {
                         let lp = boss.lunar_prisms[i].0;
                         boss.lunar_prisms[i].1 = false;
-                        let dealt = (boss.max_hp * 0.04).max(dmg_base * 3.2);
-                        boss.hp -= dealt;
                         hit_pos = Some(lp);
-                        dealt_val = dealt;
+                        dealt_val = (boss.max_hp * 0.04).max(dmg_base * 3.2);
                         boss_burst_pos = Some(lp);
                         break;
                     }
@@ -796,6 +802,7 @@ impl Game {
             }
             // 4. Universal Orbiting Boss Weakpoint Core (Weakpoint Sight @ 3 stacks, or Sentinel/VoidPrism)!
             if hit_pos.is_none()
+                && !locked
                 && (self.optical_stacks >= 3
                     || matches!(boss.kind, BossKind::Sentinel | BossKind::VoidPrism))
                 && boss.weakpoint_cooldown <= 0.0
@@ -803,37 +810,44 @@ impl Game {
                 let wp = Self::boss_weakpoint_pos(boss);
                 if globe_distance(aim_world, wp) <= reach_pad {
                     boss.weakpoint_cooldown = 1.6;
-                    let dealt = dmg_base * 3.2;
-                    if boss.kind == BossKind::Hydra {
-                        for h in &mut boss.lobe_hp {
-                            if *h > 0.0 {
-                                *h = (*h - dealt * 0.5).max(0.0);
-                            }
-                        }
-                        boss.hp = boss.lobe_hp.iter().sum();
-                    } else {
-                        boss.hp -= dealt;
-                    }
                     hit_pos = Some(wp);
-                    dealt_val = dealt;
+                    dealt_val = dmg_base * 3.2;
                     boss_burst_pos = Some(wp);
                 }
+            }
+            // Relays, lunar prisms and charged countershots retain their
+            // defensive effects during a seal. Only an exposed core takes
+            // damage or grants the crit, charge, Surge and shard procs.
+            if hit_pos.is_some() && !locked {
+                let before = boss.hp;
+                if boss.kind == BossKind::Hydra {
+                    for hp in &mut boss.lobe_hp {
+                        *hp = (*hp - dealt_val * 0.5).max(0.0);
+                    }
+                    boss.hp = boss.lobe_hp.iter().sum();
+                } else {
+                    boss.hp = (boss.hp - dealt_val).max(0.0);
+                }
+                dealt_val = (before - boss.hp).max(0.0);
             }
         }
 
         if let Some(pos) = hit_pos {
-            self.total_damage_dealt += dealt_val;
             self.hit_flash_positions.push(pos);
-            self.push_popup(pos, dealt_val, POPUP_BREAK);
             self.beams.push(Beam {
                 start: self.player.pos,
                 end: pos,
                 life: 0.0,
                 max_life: 0.20,
                 thickness: 5.5,
-                color: [1.0, 0.90, 0.34],
+                color: if locked { [0.42, 1.0, 0.84] } else { [1.0, 0.90, 0.34] },
                 is_echo: false,
             });
+            if locked {
+                return Some(BossShot::Interrupt);
+            }
+            self.credit_boss_damage(dealt_val);
+            self.push_popup(pos, dealt_val, POPUP_BREAK);
             if let Some(bp) = boss_burst_pos {
                 self.screen_flash = self.screen_flash.max(0.45);
                 self.hit_stop_pulse = self.hit_stop_pulse.max(0.42);
@@ -847,9 +861,9 @@ impl Game {
                     damage_multiplier: 0.8,
                 });
             }
-            return true;
+            return Some(BossShot::Critical);
         }
-        false
+        None
     }
 
     fn pick_aim_viewport_pos(&mut self, avoid: Option<Vec2>, min_jump: f32, spacing: f32) -> Vec2 {
@@ -1124,7 +1138,6 @@ impl Game {
             if let Some((impact, shield_broken)) =
                 self.damage_boss_with_beam(self.player.pos, end, 10.0 + lens_lvl, b_dmg * 1.55)
             {
-                self.total_damage_dealt += b_dmg * 1.55;
                 self.push_popup(impact, b_dmg * 1.55, POPUP_CRIT);
                 if shield_broken {
                     self.fire_shield_break_burst(impact);
@@ -1177,8 +1190,9 @@ impl Game {
                     cur = epos;
                     hit_any = true;
                 } else if let Some(bpos) = self.boss.as_ref().filter(|b| b.state == BossState::Active).map(|b| b.pos) {
-                    if globe_distance(cur, bpos) < 340.0 {
-                        self.damage_boss_with_secondary_beam(cur, bpos, 10.0, r_dmg * 1.4);
+                    if globe_distance(cur, bpos) < 340.0
+                        && self.damage_boss_with_secondary_beam(cur, bpos, 10.0, r_dmg * 1.4)
+                    {
                         self.beams.push(Beam {
                             start: cur,
                             end: bpos,
