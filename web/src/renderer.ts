@@ -9,6 +9,7 @@
 // configurable visual FX intensity ('high' | 'balanced' | 'reduced').
 
 import { FlightBudget, Flights, flightVao, FLIGHT_VERT, FLIGHT_FRAG, SQUAD_STRIDE } from './fleet.js';
+import { circleStrip, RING_VERTICES } from './ring.js';
 import {
   BEAM_FRAG,
   BEAM_VERT,
@@ -109,6 +110,7 @@ export class Renderer {
   private uCircleCam!: WebGLUniformLocation | null;
   private uCircleShake!: WebGLUniformLocation | null;
   private uCircleRadius!: WebGLUniformLocation | null;
+  private uRingDensity!: WebGLUniformLocation | null;
   private uCircleCore!: WebGLUniformLocation | null;
   private uCircleDetail!: WebGLUniformLocation | null;
   private uCircleParticleGain!: WebGLUniformLocation | null;
@@ -237,6 +239,7 @@ export class Renderer {
     this.uCircleCam = gl.getUniformLocation(this.circleProg, 'u_camera');
     this.uCircleShake = gl.getUniformLocation(this.circleProg, 'u_shake');
     this.uCircleRadius = gl.getUniformLocation(this.circleProg, 'u_arena_radius');
+    this.uRingDensity = gl.getUniformLocation(this.circleProg, 'u_ring_density');
     this.uCircleCore = gl.getUniformLocation(this.circleProg, 'u_core');
     this.uCircleDetail = gl.getUniformLocation(this.circleProg, 'u_detail');
     this.uCircleParticleGain = gl.getUniformLocation(this.circleProg, 'u_particle_gain');
@@ -289,9 +292,10 @@ export class Renderer {
     this.circleInstanceBuf = gl.createBuffer()!;
     this.circleVao = gl.createVertexArray()!;
     gl.bindVertexArray(this.circleVao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()!);
+    gl.bufferData(gl.ARRAY_BUFFER, circleStrip(), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
 
     gl.bindBuffer(gl.ARRAY_BUFFER, this.circleInstanceBuf);
     gl.enableVertexAttribArray(1);
@@ -585,6 +589,10 @@ export class Renderer {
       gl.uniform2f(this.uCircleCam, camera[0], camera[1]);
       gl.uniform2f(this.uCircleShake, shake[0], shake[1]);
       gl.uniform1f(this.uCircleRadius, arenaRadius);
+      // Late minefields overlap dozens of large, almost empty discs.
+      // Earlier waves use just the first four vertices of the same strip.
+      const rings = fx.elapsed >= 900;
+      gl.uniform1f(this.uRingDensity, rings ? Math.min(sceneW / viewW, sceneH / viewH) : 0);
       // Large volleys can shed thousands of tiny flecks at once.
       const gain = Math.max(0.36, 1 / (1 + Math.max(0, circleCount - 680) / 1650));
       gl.uniform1f(this.uCircleDetail, this.bloomScale());
@@ -597,7 +605,7 @@ export class Renderer {
         gl.ARRAY_BUFFER,
         circleData, gl.STREAM_DRAW, 0, circleCount * CIRCLE_STRIDE_FLOATS,
       );
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, circleCount);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, rings ? RING_VERTICES : 4, circleCount);
     }
 
     // ── Pass 3: Dual Kawase Bloom Pyramid ──

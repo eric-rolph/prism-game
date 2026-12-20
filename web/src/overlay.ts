@@ -6,12 +6,13 @@
 //   - Off-screen Boss chevron & Golden Prism Obelisk directional beacon + capture ring gauge
 //   - Coalesced floating damage / crit / heal / shatter numbers & milestone callouts
 
-import { GhostSniperProfile } from './ghosts.js';
+import type { GhostSniperProfile } from './ghosts.js';
 
 const POPUP_STRIDE_FLOATS = 4;
 const AIM_TARGET_STRIDE_FLOATS = 10;
 const MAX_ACTIVE_POPUPS = 68;
 const DISPLAY_FACE = '"Space Grotesk", "Segoe UI", sans-serif';
+const BURST_COUNT = new Intl.NumberFormat('en-US');
 const BURST_TIERS = [
   { kills: 5, word: 'MULTIKILL', color: '#6deaff' },
   { kills: 12, word: 'SHATTERED', color: '#80ffd2' },
@@ -29,14 +30,30 @@ const emptyBurst = () => ({
   tier: 0, target: 0, displayed: 0, age: 0, pulse: 0, reduced: false,
 });
 
-interface FloatingNumber {
-  wx: number;
-  wy: number;
-  value: number;
-  kind: number; // 0 = normal, 1 = crit/boss/heavy, 2 = heal, 3 = break
-  age: number;
-  maxAge: number;
-  driftX: number;
+class FloatingNumber {
+  wx = 0;
+  wy = 0;
+  value = 0;
+  text = '';
+  kind = 0; // 0 = normal, 1 = crit/boss/heavy, 2 = heal, 3 = break
+  age = 0;
+  maxAge = 0;
+  driftX = 0;
+}
+
+const POPUP_FACE = '"Cascadia Mono", Consolas, ui-monospace, monospace';
+const POPUP_STYLES = [
+  { font: `500 11px ${POPUP_FACE}`, fill: '#dcf8ff', glow: 'rgba(120, 224, 255, 0.55)', blur: 5 },
+  { font: `700 14px ${POPUP_FACE}`, fill: '#ffe26a', glow: 'rgba(255, 210, 64, 0.85)', blur: 10 },
+  { font: `600 12px ${POPUP_FACE}`, fill: '#72ffbe', glow: 'rgba(102, 255, 168, 0.75)', blur: 10 },
+  { font: `700 15px ${POPUP_FACE}`, fill: '#fff2c2', glow: 'rgba(255, 200, 72, 0.92)', blur: 10 },
+];
+
+function popupText(value: number, kind: number): string {
+  if (kind === 3) return value >= 1000 ? `${(value / 1000).toFixed(1)}K!` : 'BREAK!';
+  const rounded = Math.round(value);
+  if (kind === 2) return `+${rounded}`;
+  return rounded >= 1000 ? `${(rounded / 1000).toFixed(1)}K` : String(rounded);
 }
 
 interface FloatingBanner {
@@ -78,6 +95,8 @@ export class OverlayRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private popups: FloatingNumber[] = [];
+  private readonly freePopups: FloatingNumber[] = [];
+  private readonly popupPoint: [number, number] = [0, 0];
   private banners: FloatingBanner[] = [];
   private viewW = 1;
   private viewH = 1;
@@ -200,7 +219,7 @@ export class OverlayRenderer {
     ctx.translate(x, y);
     ctx.scale(scale, scale);
     ctx.transform(1, -.032, -.15, 1, 0, 0);
-    const count = Math.round(b.displayed).toLocaleString('en-US');
+    const count = BURST_COUNT.format(Math.round(b.displayed));
     const face = `700 43px ${DISPLAY_FACE}`;
     ctx.font = face;
     const numberWidth = ctx.measureText(count).width;
@@ -272,6 +291,7 @@ export class OverlayRenderer {
             const dy = p.wy - wy;
             if (dx * dx + dy * dy < 32 * 32) {
               p.value += val;
+              p.text = '';
               p.age = Math.min(p.age, 0.04);
               merged = true;
               break;
@@ -281,16 +301,20 @@ export class OverlayRenderer {
       }
 
       if (!merged) {
-        if (this.popups.length >= MAX_ACTIVE_POPUPS) this.popups.shift();
-        this.popups.push({
-          wx,
-          wy,
-          value: val,
-          kind,
-          age: 0,
-          maxAge: kind === 3 ? 1.15 : kind === 1 ? 0.78 : 0.62,
-          driftX: ((i * 37) % 19 - 9) * 1.4,
-        });
+        // Reuse the oldest slot at saturation, preserving the same FIFO
+        // eviction and merge order even with 48 incoming hits every frame.
+        const p = this.popups.length >= MAX_ACTIVE_POPUPS
+          ? this.popups.shift()!
+          : this.freePopups.pop() ?? new FloatingNumber();
+        p.wx = wx;
+        p.wy = wy;
+        p.value = val;
+        p.text = '';
+        p.kind = kind;
+        p.age = 0;
+        p.maxAge = kind === 3 ? 1.15 : kind === 1 ? 0.78 : 0.62;
+        p.driftX = ((i * 37) % 19 - 9) * 1.4;
+        this.popups.push(p);
       }
     }
   }
@@ -303,6 +327,7 @@ export class OverlayRenderer {
     shakeX: number,
     shakeY: number,
     arenaRadius: number,
+    out?: [number, number],
   ): [number, number] | null {
     const rx = wx - camX;
     const ry = wy - camY;
@@ -311,10 +336,62 @@ export class OverlayRenderer {
     if (dist > horizon) return null;
     const theta = dist / Math.max(arenaRadius, 1);
     const scale = theta < 0.0001 ? 1 : Math.sin(theta) / theta;
-    return [
-      rx * scale + shakeX + this.viewW * 0.5,
-      ry * scale + shakeY + this.viewH * 0.5,
-    ];
+    const point = out ?? [0, 0];
+    point[0] = rx * scale + shakeX + this.viewW * 0.5;
+    point[1] = ry * scale + shakeY + this.viewH * 0.5;
+    return point;
+  }
+
+  private drawPopups(
+    dt: number, camX: number, camY: number, shakeX: number, shakeY: number, arenaRadius: number,
+  ): void {
+    const ctx = this.ctx;
+    // Include drift, the maximum 1.14x pop, and two blur radii. Offscreen
+    // labels stay in the ordered list so they can merge or drift back in.
+    const pad = 1.14 * (16 + 20 / this.dpr);
+    let writeIdx = 0;
+    let prevKind = -1;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < this.popups.length; i++) {
+      const p = this.popups[i];
+      p.age += dt;
+      if (p.age >= p.maxAge) {
+        this.freePopups.push(p);
+        continue;
+      }
+      this.popups[writeIdx++] = p;
+
+      const screen = this.projectToScreen(p.wx, p.wy, camX, camY, shakeX, shakeY, arenaRadius, this.popupPoint);
+      if (!screen) continue;
+      const t = p.age / p.maxAge;
+      const easeOut = 1 - (1 - t) * (1 - t);
+      const sy = screen[1] - 12 - easeOut * (p.kind === 3 ? 44 : 28);
+      if (sy < -pad || sy > this.viewH + pad) continue;
+      const sx = screen[0] + p.driftX * easeOut;
+      const text = p.text ||= popupText(p.value, p.kind);
+      const halfWidth = text.length * 8 + pad;
+      if (sx < -halfWidth || sx > this.viewW + halfWidth) continue;
+
+      // Match Canvas's original translate/scale precision on fractional
+      // DPR displays while applying both in a single transform.
+      const popScale = t < 0.14 ? 0.72 + (t / 0.14) * 0.42 : 1.14 - t * 0.18;
+      const scale = this.dpr * Math.fround(popScale);
+      ctx.setTransform(scale, 0, 0, scale, Math.fround(sx) * this.dpr, Math.fround(sy) * this.dpr);
+      ctx.globalAlpha = t < 0.15 ? t / 0.15 : 1 - (t - 0.15) / 0.85;
+      if (p.kind !== prevKind) {
+        const style = POPUP_STYLES[p.kind];
+        ctx.font = style.font;
+        ctx.fillStyle = style.fill;
+        ctx.shadowColor = style.glow;
+        ctx.shadowBlur = style.blur;
+        prevKind = p.kind;
+      }
+      ctx.fillText(text, 0, 0);
+    }
+    ctx.restore();
+    this.popups.length = writeIdx;
   }
 
   private get noticeY(): number {
@@ -641,67 +718,7 @@ export class OverlayRenderer {
 
     // 2. Floating damage / heal / shatter numbers.
     if (this.enabled && this.popups.length > 0) {
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-
-      let writeIdx = 0;
-      for (let i = 0; i < this.popups.length; i++) {
-        const p = this.popups[i]!;
-        p.age += dt;
-        if (p.age >= p.maxAge) continue;
-        this.popups[writeIdx++] = p;
-
-        const screen = this.projectToScreen(p.wx, p.wy, camX, camY, shakeX, shakeY, arenaRadius);
-        if (!screen) continue;
-
-        const t = p.age / p.maxAge;
-        const easeOut = 1 - (1 - t) * (1 - t);
-        const alpha = t < 0.15 ? t / 0.15 : 1 - (t - 0.15) / 0.85;
-        const sx = screen[0] + p.driftX * easeOut;
-        const sy = screen[1] - 12 - easeOut * (p.kind === 3 ? 44 : 28);
-
-        let text: string;
-        let font: string;
-        let fill: string;
-        let glow: string;
-
-        if (p.kind === 3) {
-          text = p.value >= 1000 ? `${(p.value / 1000).toFixed(1)}K!` : 'BREAK!';
-          font = '700 15px "Cascadia Mono", Consolas, ui-monospace, monospace';
-          fill = '#fff2c2';
-          glow = 'rgba(255, 200, 72, 0.92)';
-        } else if (p.kind === 2) {
-          text = `+${Math.round(p.value)}`;
-          font = '600 12px "Cascadia Mono", Consolas, ui-monospace, monospace';
-          fill = '#72ffbe';
-          glow = 'rgba(102, 255, 168, 0.75)';
-        } else if (p.kind === 1) {
-          const val = Math.round(p.value);
-          text = val >= 1000 ? `${(val / 1000).toFixed(1)}K` : `${val}`;
-          font = '700 14px "Cascadia Mono", Consolas, ui-monospace, monospace';
-          fill = '#ffe26a';
-          glow = 'rgba(255, 210, 64, 0.85)';
-        } else {
-          const val = Math.round(p.value);
-          text = val >= 1000 ? `${(val / 1000).toFixed(1)}K` : `${val}`;
-          font = '500 11px "Cascadia Mono", Consolas, ui-monospace, monospace';
-          fill = '#dcf8ff';
-          glow = 'rgba(120, 224, 255, 0.55)';
-        }
-
-        const popScale = t < 0.14 ? 0.72 + (t / 0.14) * 0.42 : 1.14 - t * 0.18;
-        ctx.save();
-        ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-        ctx.translate(sx, sy);
-        ctx.scale(popScale, popScale);
-        ctx.font = font;
-        ctx.shadowColor = glow;
-        ctx.shadowBlur = p.kind >= 1 ? 10 : 5;
-        ctx.fillStyle = fill;
-        ctx.fillText(text, 0, 0);
-        ctx.restore();
-      }
-      this.popups.length = writeIdx;
+      this.drawPopups(dt, camX, camY, shakeX, shakeY, arenaRadius);
     }
 
     if (this.burst.tier) this.drawBurst(aim);
