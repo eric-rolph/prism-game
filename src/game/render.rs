@@ -9,6 +9,7 @@ impl Game {
         self.beam_buf.clear();
         self.popup_buf.clear();
         self.aim_target_buf.clear();
+        self.draw_fusions();
 
         // Pack Pink Ghost Player Snipers + Aim-Trainer Targets for WebGL2 bloom & 2D sniper gauges!
         let player_screen = self.camera_project(self.player.pos);
@@ -1242,25 +1243,45 @@ impl Game {
         }
 
         // Enemies — distinct geometric SDF silhouettes by combat role.
-        let hit_set: Vec<Vec2> = self.hit_flash_positions.clone();
+        // Hits are recorded at enemy positions. A sorted key lookup avoids
+        // doing spherical distance calculations for every enemy x hit pair.
+        let key = |p: Vec2| (p.x.to_bits(), p.y.to_bits());
+        let mut hit_set: Vec<_> = self.hit_flash_positions.iter().copied().map(key).collect();
+        hit_set.sort_unstable();
         for e in &self.enemies {
             let pos = self.camera_project(e.pos);
-            let is_hit = hit_set.iter().any(|h| globe_distance(*h, e.pos) < 1.0);
+            let is_hit = hit_set.binary_search(&key(e.pos)).is_ok();
             let body_shape = if e.mini_boss.is_some() {
                 SHAPE_STAR
             } else {
                 match e.kind {
-                    EnemyKind::Drone | EnemyKind::Dasher | EnemyKind::Umbra | EnemyKind::Stalker => {
-                        SHAPE_CHEVRON
-                    }
-                    EnemyKind::Brute | EnemyKind::Splitter | EnemyKind::Reflector => SHAPE_HEX,
-                    EnemyKind::Carrier => SHAPE_DIAMOND,
-                    EnemyKind::Orbiter
-                    | EnemyKind::Emitter
-                    | EnemyKind::Pulsar
-                    | EnemyKind::Weaver
-                    | EnemyKind::Anchor => SHAPE_STAR,
+                    EnemyKind::Drone => SHAPE_CHEVRON,
+                    EnemyKind::Brute => SHAPE_HEX,
+                    EnemyKind::Dasher => SHAPE_DASHER,
+                    EnemyKind::Splitter => SHAPE_SPLITTER,
+                    EnemyKind::Orbiter => SHAPE_ORBITER,
+                    EnemyKind::Emitter => SHAPE_EMITTER,
+                    EnemyKind::Pulsar => SHAPE_STAR,
+                    EnemyKind::Umbra => SHAPE_UMBRA,
+                    EnemyKind::Weaver => SHAPE_WEAVER,
+                    EnemyKind::Reflector => SHAPE_REFLECTOR,
+                    EnemyKind::Anchor => SHAPE_ANCHOR,
+                    EnemyKind::Stalker => SHAPE_STALKER,
+                    EnemyKind::Carrier => SHAPE_CARRIER,
                 }
+            };
+            // The integer part selects the silhouette. Pack facing into the
+            // fractional range 0.01..0.99 only while flying on a set heading.
+            // Zero lets ordinary pursuers face the player in the shader.
+            let body_shape = if matches!(
+                e.state,
+                EnemyState::Formation { .. } | EnemyState::Telegraphing | EnemyState::Charging
+            ) {
+                let facing = self.player_frame.transport_from_pos(e.pos, e.charge_dir);
+                let turn = facing.y.atan2(facing.x) / std::f32::consts::TAU;
+                body_shape + (0.5 + 0.98 * turn)
+            } else {
+                body_shape
             };
             // Role-specific tactical telegraphs & auras!
             if e.kind == EnemyKind::Anchor && e.state == EnemyState::Anchored {

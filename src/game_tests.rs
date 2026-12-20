@@ -2162,8 +2162,8 @@ fn swept_collisions_and_spatial_grid_sync() {
     // 4. Swept gem collection across fast player movement.
     let mut gg = new_game(616);
     god_mode(&mut gg);
-    set_build(&mut gg, &[(ShardKind::Momentum, 6)]);
-    // Player runs straight over a gem at x=40 in one frame (speed ~4665 px/s -> 77px/frame).
+    // Exercise tunneling independently of Momentum balance (80 px in one frame).
+    gg.player.speed = 80.0 / DT;
     gg.gems.push(XpGem {
         pos: Vec2::new(40.0, 0.0),
         value: 5,

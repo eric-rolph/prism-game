@@ -1277,9 +1277,11 @@ impl Game {
                     let d = globe_distance(lp, origin);
                     if d <= radius + HYDRA_LOBE_RADIUS {
                         let falloff = (1.0 - d / radius.max(1.0)).clamp(0.0, 1.0);
-                        boss.lobe_hp[i] = (boss.lobe_hp[i]
+                        let before = boss.lobe_hp[i];
+                        boss.lobe_hp[i] = (before
                             - damage * boss_mult * (0.45 + 0.55 * falloff))
                             .max(0.0);
+                        self.total_damage_dealt += before - boss.lobe_hp[i];
                         self.hit_flash_positions.push(lp);
                         hits += 1;
                     }
@@ -1295,12 +1297,43 @@ impl Game {
                 if d <= radius + boss.radius {
                     let falloff = (1.0 - d / radius.max(1.0)).clamp(0.0, 1.0);
                     let stun_mult = if boss.stun_timer > 0.0 { 1.75 } else { 1.0 };
+                    let before = boss.hp.max(0.0);
                     boss.hp -= damage * boss_mult * stun_mult * (0.45 + 0.55 * falloff);
+                    self.total_damage_dealt += before - boss.hp.max(0.0);
                     self.hit_flash_positions.push(boss.pos);
                     hits += 1;
                 }
             }
         }
         hits
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn area_damage_counts_stun_and_caps_overkill() {
+        let mut g = Game::new(1280.0, 720.0, 42);
+        let mut boss = make_boss_shell(BossKind::Sentinel, Vec2::ZERO, 30.0, 100.0, 0.0, 0.0);
+        boss.state = BossState::Active;
+        boss.stun_timer = 1.0;
+        g.boss = Some(boss);
+        assert_eq!(g.damage_area(Vec2::ZERO, 64.0, 40.0, 0.0, 0.0, 0.5), 1);
+        assert_eq!(g.total_damage_dealt(), 35.0);
+        g.damage_area(Vec2::ZERO, 64.0, 1000.0, 0.0, 0.0, 0.5);
+        assert_eq!(g.total_damage_dealt(), 100.0);
+    }
+
+    #[test]
+    fn area_damage_counts_only_remaining_hydra_lobe_health() {
+        let mut g = Game::new(1280.0, 720.0, 42);
+        let mut boss = make_boss_shell(BossKind::Hydra, Vec2::ZERO, 78.0, 300.0, 0.0, 0.0);
+        boss.state = BossState::Active;
+        boss.lobe_hp = [0.0, 31.0, 77.0];
+        g.boss = Some(boss);
+        assert_eq!(g.damage_boss_area(Vec2::ZERO, 128.0, 1000.0, 1.0), 2);
+        assert_eq!(g.total_damage_dealt(), 108.0);
     }
 }

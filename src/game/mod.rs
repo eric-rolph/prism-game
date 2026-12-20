@@ -9,6 +9,8 @@ mod boss;
 mod combat;
 mod constants;
 mod enemies;
+mod swarms;
+mod fusion;
 mod globe;
 mod progression;
 mod render;
@@ -103,9 +105,11 @@ pub struct Game {
 
     player: Player,
     enemies: Vec<Enemy>,
+    swarms: swarms::SwarmDirector,
     beams: Vec<Beam>,
     particles: Vec<Particle>,
     halos: Vec<Halo>,
+    aura_normals: Vec<glam::Vec3>,
     pulses: Vec<InterferencePulse>,
     frost_fields: Vec<FrostField>,
     gems: Vec<XpGem>,
@@ -135,6 +139,8 @@ pub struct Game {
 
     // Progression.
     inventory: Inventory,
+    fusion: fusion::FusionState,
+    cascade_rays: usize,
     xp: u32,
     rank: u32,
     kills_total: u32,
@@ -313,6 +319,8 @@ impl Game {
                 barrier_max: 0.0,
             },
             enemies: Vec::with_capacity(256),
+            swarms: swarms::SwarmDirector::default(),
+            aura_normals: Vec::new(),
             beams: Vec::with_capacity(256),
             particles: Vec::with_capacity(1024),
             halos: Vec::new(),
@@ -339,6 +347,8 @@ impl Game {
             wave_clear_timer: 0.0,
             crystal_spawn_timer: CRYSTAL_SPAWN_INTERVAL,
             inventory: Inventory::default(),
+            fusion: fusion::FusionState::default(),
+            cascade_rays: 0,
             xp: 0,
             rank: 0,
             kills_total: 0,

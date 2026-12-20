@@ -458,6 +458,30 @@ impl Game {
     pub fn inventory_level(&self, kind: u8) -> u8 {
         self.inner.inventory_level(kind)
     }
+
+    pub fn fusion_ingredient(&self, id: u8, slot: u8) -> i32 {
+        self.inner.fusion_ingredient(id, slot)
+    }
+
+    pub fn fusion_tier(&self, id: u8) -> u8 {
+        self.inner.fusion_tier(id)
+    }
+
+    pub fn fusion_preview(&self, id: u8, slot: u8) -> u8 {
+        self.inner.fusion_preview(id, slot)
+    }
+
+    pub fn can_focus_fusion(&self, id: u8) -> bool {
+        self.inner.focusable(id as usize)
+    }
+
+    pub fn fusion_focus(&self) -> i32 {
+        self.inner.fusion_focus()
+    }
+
+    pub fn focus_fusion(&mut self, id: i32) {
+        self.inner.focus_fusion(id);
+    }
     /// Bitmask: bit i set if SYNERGIES[i] is fully active (both shards ≥ 3).
     pub fn active_synergy_bits(&self) -> u32 {
         self.inner.active_synergy_bits()

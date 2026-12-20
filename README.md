@@ -29,6 +29,23 @@ Rush gives you 15 chances to link a route. Sentinel, Hydra, and Void Prism arriv
 
 **Records** keeps five local scores for Rush and five for Classic and Daily together. Retry a saved seed with the original core. Previous daily seeds open in Classic. Rush uses the ghost roster for opponents and keeps its scores and duel results local.
 
+## Build a fusion
+
+[![Rift Rush with all four fusion weapons cutting through two drone flanks](docs/constellations.jpg)](https://prism.ericrolph.workers.dev/)
+
+Choose two **different** shards from a row to fire a second weapon automatically. The third unlocks tier II. Reach eight combined levels across all three to hit tier III. Weapons stack, so you can run all four together.
+
+| Weapon | Recipe | Tier I → III |
+| --- | --- | --- |
+| Thunderhead | Arc, Frost, Echo | Chain chilling lightning through up to 3, 5, then 9 targets. |
+| Razor Orbit | Halo, Phase Step, Mirror | Spin 2, 4, then 6 blades. Dash to fling them outward and reel them back. |
+| Sunfall | Lens, Split, Chromatic | Drop 1, 2, then 4 suns on dense packs. |
+| Eventide | Cascade, Magnet, Interference | Pull enemies into a spiral and crush them. Each tier widens the well and shortens its cooldown. |
+
+Try **Thunderhead + Razor Orbit**. Each blade fires lightning on a dash, then deals double damage to slowed enemies. **Sunfall + Eventide** makes every collapsing well erupt into a ring of suns.
+
+Click or tap a recipe during a draft to pin it. Press `F` on the keyboard or `X` on a controller to cycle pins. The next draft or reroll reserves a regular shard offer for that recipe while an eligible part remains. Your current hand stays put. Click the pin again to clear it.
+
 ## Controls
 
 - **Keyboard + Mouse (Full Hybrid Mode):**
@@ -82,6 +99,8 @@ Rush gives you 15 chances to link a route. Sentinel, Hydra, and Void Prism arriv
 
 ## Spectral WebGL2 Rendering Pipeline
 
+The sky shifts with the run. A ringed planet catches the light as the arena turns. Each enemy family has a distinct silhouette. Fusion shaders use the same clock as their damage, so the well contracts on impact even during Dead-Eye. Reduced quality pares back planetary effects, particles and beam detail.
+
 - **Anti-Whiteout Chroma-Preserving Thin-Film Tone Mapping:** Replaces blinding additive whiteouts in 1,600-beam late-game storms with dynamic per-beam density attenuation (`u_beam_density`) and thin-film optical interference fringes so dense overlaps refract into vivid jewel filaments.
 - **4-Level Dual Kawase HDR Bloom Pyramid** (`1/2 → 1/4 → 1/8 → 1/16` down + 8-tap additive tent up) + temporal persistence + WebGL context loss/restore recovery.
 - **GPU Faceted Geometric SDFs:** Spinning 6-faceted rainbow player prism, diamond gems, beveled crystal hexes, sharp chevron drones, 8-point starburst elites/bosses, and hollow chromatic wave rings over an anti-aliased sapphire Fresnel globe and procedural starfield.
@@ -92,6 +111,8 @@ Rush gives you 15 chances to link a route. Sentinel, Hydra, and Void Prism arriv
 # Run the simulation tests and optional Rift Rush balance reports
 cargo test
 cargo test --release rush_report -- --ignored --nocapture
+# Profile two Rush pilots and two full Classic builds
+cargo test --release swarm_pilot -- --ignored --nocapture
 
 # Build optimized release WebAssembly module
 wasm-pack build --release --target web --out-dir web/wasm --out-name prism

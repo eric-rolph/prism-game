@@ -171,6 +171,10 @@ pub const AUDIO_RIFT_OPEN: u32 = 1 << 19;
 pub const AUDIO_RIFT_TOUCH: u32 = 1 << 20;
 pub const AUDIO_RIFT_BURST: u32 = 1 << 21;
 pub const AUDIO_RIFT_EXPIRE: u32 = 1 << 22;
+pub(super) const AUDIO_THUNDERHEAD: u32 = 1 << 23;
+pub(super) const AUDIO_RAZOR_ORBIT: u32 = 1 << 24;
+pub(super) const AUDIO_SUNFALL: u32 = 1 << 25;
+pub(super) const AUDIO_EVENTIDE: u32 = 1 << 26;
 
 // GPU SDF shape identifiers packed into CircleInstance::shape.
 pub(super) const SHAPE_ORB: f32 = 0.0;
@@ -181,6 +185,18 @@ pub(super) const SHAPE_RING: f32 = 4.0;
 pub(super) const SHAPE_PRISM: f32 = 5.0;
 pub(super) const SHAPE_STAR: f32 = 6.0;
 pub(super) const SHAPE_PLAYER: f32 = 7.0;
+// 8..=11 carry fusion progress in the fractional part. Keep body IDs in
+// sync with the SDF dispatch in web/src/shaders.ts.
+pub(super) const SHAPE_DASHER: f32 = 12.0;
+pub(super) const SHAPE_SPLITTER: f32 = 13.0;
+pub(super) const SHAPE_ORBITER: f32 = 14.0;
+pub(super) const SHAPE_EMITTER: f32 = 15.0;
+pub(super) const SHAPE_UMBRA: f32 = 16.0;
+pub(super) const SHAPE_WEAVER: f32 = 17.0;
+pub(super) const SHAPE_REFLECTOR: f32 = 18.0;
+pub(super) const SHAPE_ANCHOR: f32 = 19.0;
+pub(super) const SHAPE_STALKER: f32 = 20.0;
+pub(super) const SHAPE_CARRIER: f32 = 21.0;
 
 // Floating combat popup kinds.
 pub(super) const POPUP_NORMAL: f32 = 0.0;
@@ -281,7 +297,7 @@ pub(super) const AFTERIMAGE_ENGINE_DELAYS: [f32; 2] = [0.06, 0.16];
 pub(super) const AFTERIMAGE_ENGINE_PARTICLES: u32 = 14;
 pub(super) const MAGNET_RADIUS_PER_LEVEL: f32 = 45.0;
 pub(super) const MAGNET_SPEED_PER_LEVEL: f32 = 70.0;
-pub(super) const MOMENTUM_SPEED_PER_LEVEL: f32 = 2.12;
+pub(super) const MOMENTUM_SPEED_PER_LEVEL: f32 = 0.16;
 pub(super) const MOMENTUM_DASH_REDUCTION_PER_LEVEL: f32 = 0.0375;
 
 // Blizzard: frost field dropped on frozen enemy death.

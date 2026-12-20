@@ -2,6 +2,7 @@
 // ↔ Input (KB/Mouse/Touch/Twin-Stick Gamepad) ↔ Multi-Section Adaptive Music & Harmonic SFX.
 
 import { coreIcon, Mode, MODES, setupDialogs, starfield, syncLobbySettings } from './lobby.js';
+import { createFusions, fusionReward, fusionSummary } from './fusions.js';
 import { RiftOverlay } from './rifts.js';
 import init, { Game } from '../wasm/prism.js';
 import { Renderer, VisualQuality } from './renderer.js';
@@ -18,7 +19,6 @@ const AIM_TARGET_STRIDE_FLOATS = 10;
 
 const AUDIO_BOSS_SPAWN = 1 << 2;
 const AUDIO_SHIELD_BREAK = 1 << 4;
-const AUDIO_STREAK_MILESTONE = 1 << 7;
 const AUDIO_EVOLUTION = 1 << 8;
 const AUDIO_AIM_HIT = 1 << 9;
 const AUDIO_AIM_COMPLETE = 1 << 10;
@@ -729,7 +729,9 @@ async function main(): Promise<void> {
   let lastDuelsWon = 0;
   let lastGhostAlertId = -1;
 
+  const fusions = createFusions(() => game, SHARDS, () => audio.playUiSelect());
   const resetHudCache = (): void => {
+    fusions.reset();
     lastRank = -1; lastKills = -1; lastScore = -1;
     lastXpPct = -1; lastXp = -1; lastXpNeeded = -1;
     lastHp = -1; lastMaxHp = -1; lastHpPct = -1;
@@ -859,7 +861,7 @@ async function main(): Promise<void> {
         `<span>${MODES[mode].name} · ${escapeHtml(PRISM_CORES[game.prism_core()]?.name ?? 'PRISM CORE')} · #${game.seed()}</span>` +
         `<span>${formatCompact(dps)} DPS · PEAK ×${game.peak_kill_streak()}</span>` +
       `</div>` +
-      shardBars + synLine + evoLine + aimLine +
+      fusionSummary(game) + shardBars + synLine + evoLine + aimLine +
       `<div class="pause-perks">${OPTICAL_PERKS.map((perk, i) =>
         `<span style="color:${game.optical_stacks() >= [3, 7, 12, 20][i]! ? perk.color : '#8396b8'}">${[3, 7, 12, 20][i]} · ${escapeHtml(perk.name)}</span>`,
       ).join('')}</div>`;
@@ -990,6 +992,7 @@ async function main(): Promise<void> {
       : 'REFRACTION UPGRADE · SELECT A SHARD';
     levelupRankEl.textContent = isRelic ? 'RELIC CACHE' : `RANK ${game.rank()}`;
 
+    fusions.refresh(input.usingTouch(), input.hasGamepad());
     const banishCharges = game.banish_charges();
 
     for (let slot = 0; slot < 3; slot++) {
@@ -1050,6 +1053,8 @@ async function main(): Promise<void> {
         const synHtml = syn
           ? `<div class="shard-syn-callout${syn.ready ? ' ready' : ''}">${escapeHtml(syn.text)}</div>`
           : '';
+        const fusion = fusionReward(game, slot);
+        if (fusion) card.classList.add('fusing');
         const mouseHtml = meta.mouseTip
           ? `<div class="shard-mouse-tag">⌖ AIM SURGE · ${escapeHtml(meta.mouseTip)}</div>`
           : '';
@@ -1068,8 +1073,8 @@ async function main(): Promise<void> {
           `<div class="shard-name">${meta.name}</div>` +
           `<div class="shard-diamonds">${diamonds}<span class="shard-level-txt">L${currentLevel}→${nextLevel}</span></div>` +
           `<div class="shard-desc">${meta.desc}</div>` +
-          mouseHtml +
-          synHtml +
+          (fusion || mouseHtml) +
+          (fusion && !syn?.ready ? '' : synHtml) +
           banishHtml;
 
         const banishEl = card.querySelector<HTMLElement>('.shard-banish-btn');
@@ -1128,7 +1133,13 @@ async function main(): Promise<void> {
     if (slot === null) game.skip_level_up();
     else game.select_shard(slot);
     if (game.is_leveling_up()) renderLevelUpCards();
-    else hideLevelUpModal();
+    else {
+      hideLevelUpModal();
+      fusions.announce((id,tier,name,color,hint) => {
+        audio.playFusionUnlock(id,tier);
+        overlay.announce(name, color, hint);
+      });
+    }
   };
 
   const showLevelUpModal = (): void => {
@@ -1137,6 +1148,7 @@ async function main(): Promise<void> {
     levelupRankEl.textContent = 'RANK ' + game.rank();
     renderLevelUpCards();
     levelupEl.classList.add('shown');
+    levelupEl.scrollTop = 0;
     audio.duck(true);
     modalShown = true;
     syncCursorVisibility();
@@ -1246,7 +1258,7 @@ async function main(): Promise<void> {
     const leftCol =
       `<div>` +
         `<div class="recap-section-title">OPTICAL BUILD SPECTRUM</div>` +
-        spectrumBarsHtml + synRibbon + evoRibbon +
+        fusionSummary(game) + spectrumBarsHtml + synRibbon + evoRibbon +
         (game.is_rush()
           ? `<div class="recap-section-title" style="margin-top:14px">RIFT ROUTES · ${game.rush_links()} / 15 LINKED</div>` + rifts.recap()
           : `<div class="recap-section-title" style="margin-top:14px">RANK OVER TIME · ${timeStr}</div>` + buildRankSparklineSvg(game, t / 60)) +
@@ -1390,6 +1402,9 @@ async function main(): Promise<void> {
         audio.playUiSelect();
         takeDraft(n - 1);
         e.preventDefault();
+      } else if (e.key === 'f' || e.key === 'F') {
+        fusions.cycle();
+        e.preventDefault();
       } else if (e.key === 'x' || e.key === 'X') {
         audio.playUiSelect();
         takeDraft(null);
@@ -1493,6 +1508,8 @@ async function main(): Promise<void> {
       } else if (act === 'confirm') {
         audio.playUiSelect();
         takeDraft(modalFocusIdx);
+      } else if (act === 'focus') {
+        fusions.cycle();
       } else if (act === 'reroll' && game.reroll_charges() > 0) {
         audio.playUiSelect();
         game.reroll_level_up();
@@ -1587,6 +1604,8 @@ async function main(): Promise<void> {
       const curMaxHp = game.max_hp();
       const musicLowHp = curMaxHp > 0 ? Math.max(0, (0.35 - curHp / curMaxHp) / 0.35) : 0;
       const enemyDensity = Math.min(1, game.enemy_count() / 110);
+      const burst = overlay.tallyKills(game.kills_total(), rawDt, renderer.getQuality() === 'reduced');
+      if (burst) audio.playKillBurst(burst);
       audio.tick(
         rawDt,
         game.audio_beam_count(),
@@ -1662,7 +1681,6 @@ async function main(): Promise<void> {
       overlay.announce(`WARNING · ${BOSS_NAMES[game.boss_kind_index()] ?? 'ANCIENT PRISM'}`, '#ffad5c', 'CLICK GLOWING WEAKPOINTS TO SHATTER BOSS ARMOR');
     }
     if (eventBits & AUDIO_SHIELD_BREAK) overlay.announce('SHIELD SHATTERED', '#ffe26a', 'BOSS CORE EXPOSED');
-    if (eventBits & AUDIO_STREAK_MILESTONE) overlay.announce(`×${streak} KILL STREAK`, streak >= 100 ? '#ff8df2' : '#ffd95e');
 
     if (duelsWon > lastDuelsWon) {
       if (!game.is_rush()) ghostNet.reportDuelWins(duelsWon - lastDuelsWon);
@@ -1882,6 +1900,7 @@ async function main(): Promise<void> {
         damageFlash: game.damage_flash(),
         lowHp: lowHpFactor,
         core: selectedCore,
+        elapsed: game.timer(),
         bossMood: bossActive ? 1.0 : 0.0,
       },
       [

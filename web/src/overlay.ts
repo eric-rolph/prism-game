@@ -12,6 +12,19 @@ const POPUP_STRIDE_FLOATS = 4;
 const AIM_TARGET_STRIDE_FLOATS = 10;
 const MAX_ACTIVE_POPUPS = 68;
 const DISPLAY_FACE = '"Space Grotesk", "Segoe UI", sans-serif';
+const BURST_TIERS = [
+  { kills: 5, word: 'MULTIKILL', color: '#6deaff' },
+  { kills: 12, word: 'SHATTERED', color: '#80ffd2' },
+  { kills: 25, word: 'VAPORIZED', color: '#ff97ed' },
+  { kills: 50, word: 'ANNIHILATED', color: '#ff935f' },
+  { kills: 100, word: 'OBLITERATED', color: '#ffe270' },
+];
+
+// The last result lingers while the next burst builds toward its first threshold.
+const emptyBurst = () => ({
+  total: 0, count: 0, elapsed: 0, idle: 0,
+  tier: 0, target: 0, displayed: 0, age: 0, pulse: 0, reduced: false,
+});
 
 interface FloatingNumber {
   wx: number;
@@ -70,6 +83,8 @@ export class OverlayRenderer {
   private enabled = true;
   private hitMarkerTimer = 0;
   private missMarkerTimer = 0;
+  private burst = emptyBurst();
+  private readonly reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -106,6 +121,7 @@ export class OverlayRenderer {
   public clear(): void {
     this.popups.length = 0;
     this.banners.length = 0;
+    this.burst = emptyBurst();
     this.hitMarkerTimer = 0;
     this.missMarkerTimer = 0;
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -121,6 +137,117 @@ export class OverlayRenderer {
       maxAge: 2.25,
     });
     if (this.banners.length > (this.compact ? 1 : 2)) this.banners.shift();
+  }
+
+  /** Return the highest newly crossed tier once, even for a one-frame cascade. */
+  public tallyKills(total: number, dt: number, reduced: boolean): number {
+    if (total < this.burst.total) this.burst = emptyBurst();
+    const b = this.burst;
+    const kills = total - b.total;
+    b.total = total;
+    b.idle += dt;
+    b.elapsed += dt;
+    b.age += dt;
+    b.pulse += dt;
+    b.reduced = reduced || this.reduceMotion.matches;
+    let cue = 0;
+    if (kills > 0) {
+      // A short volley is different from the long-lived streak on the HUD.
+      if (b.idle > .45 || b.elapsed >= 1.6) b.count = 0;
+      if (b.count === 0) b.elapsed = 0;
+      b.idle = 0;
+      b.count += kills;
+      if (b.count >= BURST_TIERS[0].kills) {
+        const fresh = b.count - kills < BURST_TIERS[0].kills;
+        let tier = 1;
+        while (tier < BURST_TIERS.length && b.count >= BURST_TIERS[tier].kills) tier++;
+        if (fresh || tier > b.tier) {
+          cue = tier;
+          b.pulse = 0;
+          if (fresh) b.displayed = BURST_TIERS[0].kills;
+        }
+        b.age = 0;
+        b.target = b.count;
+        b.tier = tier;
+      }
+    }
+    if (b.tier) {
+      b.displayed += (b.target - b.displayed) * (1 - Math.exp(-dt * 25));
+      if (b.age > .21 || b.reduced) b.displayed = b.target;
+      if (b.age >= .95) b.tier = 0;
+    }
+    return cue;
+  }
+
+  private drawBurst(aim: AimOverlayState): void {
+    const b = this.burst;
+    const ctx = this.ctx;
+    const tier = BURST_TIERS[b.tier - 1];
+    const small = this.compact;
+    const x = this.viewW / 2;
+    const y = this.viewH - (this.viewH < 510 ? 83 : small ? 157 : 141);
+    const motion = b.reduced ? 0 : Math.max(0, 1 - b.pulse / .3);
+    const fade = Math.min(1, (.95 - b.age) / .31);
+    const underAim = aim.active && Math.abs(aim.offsetX) < 112 &&
+      Math.abs(aim.offsetY + this.viewH * .5 - y) < 48;
+    const scale = (small ? .7 : 1) * (1 + motion ** 3 * .23);
+
+    ctx.save();
+    ctx.globalAlpha = fade * (underAim ? .28 : 1);
+    ctx.translate(x, y);
+    ctx.scale(scale, scale);
+    ctx.transform(1, -.032, -.15, 1, 0, 0);
+    const count = String(Math.round(b.displayed));
+    const face = `700 43px ${DISPLAY_FACE}`;
+    ctx.font = face;
+    const numberWidth = ctx.measureText(count).width;
+    ctx.font = `700 14px ${DISPLAY_FACE}`;
+    const width = ctx.measureText(tier.word).width;
+    const start = (numberWidth - width) / 2 + 6;
+
+    // A split-color edge snaps back into focus on each promotion.
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'right';
+    ctx.font = face;
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#030918';
+    ctx.strokeText(count, start - 11, 0);
+    if (motion > 0) {
+      ctx.fillStyle = '#fb518e';
+      ctx.fillText(count, start - 11 + 4 * motion, 0);
+      ctx.fillStyle = '#38dcff';
+      ctx.fillText(count, start - 11 - 4 * motion, 0);
+    }
+    const ink = ctx.createLinearGradient(0, -5, 0, 14);
+    ink.addColorStop(0, '#fff');
+    ink.addColorStop(1, tier.color);
+    ctx.fillStyle = ink;
+    ctx.fillText(count, start - 11, 0);
+    ctx.font = `700 14px ${DISPLAY_FACE}`;
+    ctx.textAlign = 'left';
+    ctx.lineWidth = 4;
+    ctx.strokeText(tier.word, start, -4);
+    ctx.fillStyle = tier.color;
+    ctx.fillText(tier.word, start, -4);
+
+    // Facets indicate the tier, independent of the color treatment.
+    const step = width / BURST_TIERS.length;
+    for (let i = 0; i < BURST_TIERS.length; i++) {
+      ctx.fillStyle = i < b.tier ? BURST_TIERS[i].color : '#3d4a65';
+      ctx.fillRect(start + i * step, 8, step - 2, 3);
+    }
+    if (motion > 0) {
+      ctx.globalAlpha *= motion;
+      for (const dir of [-1, 1]) {
+        const edge = dir * ((width + numberWidth) * .5 + 12 + 24 * (1 - motion));
+        for (let i = -1; i <= 1; i++) {
+          ctx.fillStyle = i ? tier.color : '#fff';
+          ctx.fillRect(edge, i * 7, dir * (i ? 12 : 24) * motion, 2);
+        }
+      }
+    }
+    ctx.restore();
   }
 
   public ingestPopups(view: Float32Array, count: number): void {
@@ -573,6 +700,8 @@ export class OverlayRenderer {
       }
       this.popups.length = writeIdx;
     }
+
+    if (this.burst.tier) this.drawBurst(aim);
 
     // 3. Off-screen directional boss chevron indicator.
     if (bossActive) {

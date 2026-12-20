@@ -975,6 +975,7 @@
       ::-webkit-scrollbar-thumb { background: var(--line); }
     </style>
     <link rel="stylesheet" href="/src/arena.css" />
+    <link rel="stylesheet" href="/src/fusions.css" />
   </head>
   <body>
     <canvas id="canvas"></canvas>
@@ -1072,7 +1073,7 @@
         <button data-toggle="btn-toggle-numbers">Damage numbers <strong></strong></button>
       </div>
       <div id="controls-panel" hidden>
-        <p>Glide past enemies while your prism fires automatically. Collect glowing diamonds to level up and choose a shard. Pair matching shards at level 3 for a synergy.</p>
+        <p>Glide past enemies while your prism fires automatically. Collect glowing diamonds to level up and choose a shard. Collect two different shards from one fusion to fire a new weapon. Take the third to reach tier II, then reach eight combined levels for tier III. Pin a recipe during a draft to guide future offers.</p>
         <h3>Rift Rush</h3>
         <p>Fly through gates 1, 2 and 3 in order within eight seconds. Each gate restores your dash. All three trigger a blast that clears shots and hits the boss.</p>
         <h3>Classic &amp; Daily</h3>
@@ -1175,6 +1176,11 @@
         <div id="levelup-title">REFRACTION UPGRADE · SELECT A SHARD</div>
         <div id="levelup-rank">RANK 1</div>
       </div>
+      <section id="fusions" aria-label="Fusion recipes">
+        <div class="fusion-guide"><strong>FUSIONS</strong> <span>Pick a weapon to guide future offers</span><kbd>F</kbd></div>
+        <div id="fusion-list"></div>
+        <div id="fusion-tip" aria-live="polite"></div>
+      </section>
       <div id="levelup-cards"></div>
       <div id="levelup-footer"></div>
     </div>

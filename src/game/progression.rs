@@ -130,9 +130,7 @@ impl Game {
             if self.inventory.banish(kind) {
                 self.banish_charges -= 1;
                 // Immediately reroll fresh choices with that shard permanently banished!
-                self.level_choices = self
-                    .inventory
-                    .roll_choices_with_overclock(&mut self.rng, self.endless_mode);
+                self.roll_draft();
             }
         }
     }
@@ -157,9 +155,7 @@ impl Game {
         }
         self.reroll_charges -= 1;
         self.reroll_count += 1;
-        self.level_choices = self
-            .inventory
-            .roll_choices_with_overclock(&mut self.rng, self.endless_mode);
+        self.roll_draft();
     }
 
     fn record_upgrade_pick(&mut self, offer: UpgradeOffer) {
@@ -206,9 +202,7 @@ impl Game {
         // Relic Chests (from Bosses or Prism Obelisks) open first with double upgrades!
         if self.pending_relic_chests > 0 {
             self.pending_relic_chests -= 1;
-            self.level_choices = self
-                .inventory
-                .roll_choices_with_overclock(&mut self.rng, self.endless_mode);
+            self.roll_draft();
             if self.level_choices.iter().any(|c| c.is_some()) {
                 self.relic_chest_active = true;
                 self.leveling_up = true;
@@ -228,9 +222,7 @@ impl Game {
             let heal = (20.0 - self.rank as f32 * 0.6).max(6.0)
                 * (1.0 + prism_heart * PRISM_HEART_HEAL_MULT_PER_LEVEL);
             self.player.hp = (self.player.hp + heal).min(self.player.max_hp);
-            self.level_choices = self
-                .inventory
-                .roll_choices_with_overclock(&mut self.rng, self.endless_mode);
+            self.roll_draft();
             if self.level_choices.iter().any(|c| c.is_some()) {
                 self.relic_chest_active = false;
                 self.leveling_up = true;
