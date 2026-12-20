@@ -12,6 +12,7 @@ mod enemies;
 mod globe;
 mod progression;
 mod render;
+mod rush;
 mod update;
 mod weapons;
 
@@ -45,6 +46,7 @@ pub use constants::{
     AUDIO_DASH_BLAST, AUDIO_DEADEYE_START, AUDIO_DEADEYE_VOLLEY, AUDIO_EVOLUTION,
     AUDIO_GHOST_LOCK, AUDIO_GHOST_SHOT, AUDIO_MINE_BURST, AUDIO_OBELISK_CAPTURE,
     AUDIO_PLAYER_HIT, AUDIO_RANK_UP, AUDIO_SHIELD_BREAK, AUDIO_STREAK_MILESTONE,
+    AUDIO_RIFT_BURST, AUDIO_RIFT_EXPIRE, AUDIO_RIFT_OPEN, AUDIO_RIFT_TOUCH,
     AUDIO_SURGE_TIER_UP, AUDIO_WEAKPOINT_CRIT,
 };
 
@@ -162,6 +164,7 @@ pub struct Game {
 
     halo_trail_timer: f32,
     wave_event_fired: bool,
+    rush: Option<rush::RiftRush>,
     prism_cannon_timer: f32,
     lattice_spawned: bool,
     sentinel_spawned: bool,
@@ -412,6 +415,7 @@ impl Game {
             surge_peak_tier: 0,
             halo_trail_timer: 0.0,
             wave_event_fired: false,
+            rush: None,
             prism_cannon_timer: 0.0,
             damage_taken: 0.0,
             barrier_absorbed: 0.0,
@@ -564,7 +568,14 @@ impl Game {
         let phase_oc = 1.0 + self.overclock_phase_stacks as f32 * 0.14;
         let surge_tier = self.surge_tier() as f32;
         let surge_speed = 1.0 + surge_tier * (0.075 + momentum * 0.015);
-        self.player.speed * (1.0 + momentum * MOMENTUM_SPEED_PER_LEVEL) * phase_oc * surge_speed
+        // Rush has short, precise turns between rifts. Keep stacked Momentum
+        // steerable on that smaller course without shortening the dash.
+        let per_level = if self.is_rush() {
+            RUSH_MOMENTUM_SPEED_PER_LEVEL
+        } else {
+            MOMENTUM_SPEED_PER_LEVEL
+        };
+        self.player.speed * (1.0 + momentum * per_level) * phase_oc * surge_speed
     }
 
     pub fn dash_distance_px(&self) -> f32 {
@@ -812,13 +823,25 @@ impl Game {
     fn gem_magnet_radius(&self) -> f32 {
         let base =
             GEM_MAGNET_RADIUS + self.inventory.level(ShardKind::Magnet) as f32 * MAGNET_RADIUS_PER_LEVEL;
-        base * self.surge_magnet_mult()
+        let radius = base * self.surge_magnet_mult();
+        // Bring the first draft within reach even if the pilot misses the
+        // opening course and never triggers its Surge vacuum.
+        if self.is_rush() && self.rank == 0 {
+            radius.max(270.0)
+        } else {
+            radius
+        }
     }
 
     fn gem_magnet_speed(&self) -> f32 {
         let base =
             GEM_MAGNET_SPEED + self.inventory.level(ShardKind::Magnet) as f32 * MAGNET_SPEED_PER_LEVEL;
-        base * (1.0 + self.surge_tier() as f32 * 0.25)
+        let speed = base * (1.0 + self.surge_tier() as f32 * 0.25);
+        if self.is_rush() && self.rank == 0 {
+            speed.max(600.0)
+        } else {
+            speed
+        }
     }
 
     pub fn wave_clear_timer(&self) -> f32 {
@@ -826,6 +849,9 @@ impl Game {
     }
 
     pub fn is_victory(&self) -> bool {
+        if self.is_rush() {
+            return self.dead && self.time >= RUSH_LENGTH && self.player.hp > 0.0;
+        }
         self.dead && !self.endless_mode && (self.time >= SESSION_LENGTH || self.void_victory)
     }
 
@@ -834,7 +860,7 @@ impl Game {
     }
 
     pub fn continue_endless(&mut self) {
-        if !self.is_victory() {
+        if self.is_rush() || !self.is_victory() {
             return;
         }
         self.endless_mode = true;
@@ -1018,7 +1044,12 @@ impl Game {
         self.xp
     }
     pub fn xp_needed(&self) -> u32 {
-        xp_for_rank(self.rank + 1)
+        let next = self.rank + 1;
+        if self.is_rush() {
+            8 + next * 5 + next * next * 3 / 4
+        } else {
+            xp_for_rank(next)
+        }
     }
     pub fn rank(&self) -> u32 {
         self.rank
@@ -1169,9 +1200,13 @@ impl Game {
         let h = self.screen_size.y;
         let seed = self.rng.next_u32();
         let core = self.prism_core;
+        let rush = self.is_rush();
         let ghosts = self.ghost_profiles.clone();
         *self = Self::new(w, h, seed);
         self.ghost_profiles = ghosts;
         self.set_prism_core(core as u8);
+        if rush {
+            self.enable_rush();
+        }
     }
 }

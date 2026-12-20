@@ -388,6 +388,9 @@ impl Game {
     }
 
     pub(super) fn enemy_cap_for_wave(&self) -> usize {
+        if self.is_rush() {
+            return 54 + 6 * self.wave as usize;
+        }
         let overdrive_minutes = ((self.time - OVERDRIVE_START) / 60.0).max(0.0);
         let overdrive_bonus = (overdrive_minutes * 18.0) as usize;
         let wave_cap = (BASE_ENEMY_CAP + self.wave as usize * ENEMY_CAP_PER_WAVE + overdrive_bonus)
@@ -425,12 +428,16 @@ impl Game {
             WaveShape::Swarm => 0.5,
             WaveShape::Crescendo => {
                 // Accelerates within the wave.
-                let t = self.wave_timer / WAVE_DURATION;
+                let t = self.wave_timer / if self.is_rush() { RUSH_WAVE } else { WAVE_DURATION };
                 0.85 - t * 0.35
             }
             _ => 1.0,
         };
-        (base * shape_mult * overdrive_mult * rank_mult).max(min_interval)
+        if self.is_rush() {
+            ((0.270 - self.wave as f32 * 0.013) * shape_mult).max(0.075)
+        } else {
+            (base * shape_mult * overdrive_mult * rank_mult).max(min_interval)
+        }
     }
 
     pub(super) fn spawn_wave_enemy(&mut self) {
@@ -442,7 +449,11 @@ impl Game {
     pub(super) fn spawn_enemy_at(&mut self, kind: EnemyKind, angle: f32) {
         let minute = self.time / 60.0;
         let (radius, hp, speed, contact_damage, color) = enemy_stats(kind, minute);
-        let spawn_radius = self.screen_size.length() * 0.55;
+        let spawn_radius = if self.is_rush() {
+            (self.screen_size.min_element() * 0.65).clamp(430.0, 565.0)
+        } else {
+            self.screen_size.length() * 0.55
+        };
         let dir = Vec2::new(angle.cos(), angle.sin());
         let mut pos = self.player.pos;
         move_on_globe(&mut pos, dir * spawn_radius);
@@ -576,7 +587,8 @@ impl Game {
     }
 
     fn pick_enemy_kind(&mut self) -> EnemyKind {
-        let minute = self.time / 60.0;
+        // Reveal the full roster in three minutes without multiplying enemy stats.
+        let minute = self.time / if self.is_rush() { 15.0 } else { 60.0 };
 
         // Threat cocktail: guaranteed compositions for key waves.
         match (self.wave, self.wave_shape()) {

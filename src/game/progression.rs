@@ -216,8 +216,8 @@ impl Game {
                 return;
             }
         }
-        while self.xp >= xp_for_rank(self.rank + 1) {
-            let needed = xp_for_rank(self.rank + 1);
+        while self.xp >= self.xp_needed() {
+            let needed = self.xp_needed();
             self.xp -= needed;
             self.rank += 1;
             self.peak_rank = self.peak_rank.max(self.rank);
@@ -278,5 +278,6 @@ impl Game {
     pub(super) fn compute_score(&self) -> u32 {
         let time_bonus = (self.time / 10.0) as u32;
         self.kills_total + self.rank * 5 + time_bonus + self.boss_kills * 500
+            + self.rush_links() * RIFT_BONUS
     }
 }

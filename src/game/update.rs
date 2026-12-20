@@ -3,6 +3,14 @@
 use super::*;
 
 impl Game {
+    fn finish_player_death(&mut self) {
+        self.player.hp = 0.0;
+        self.dead = true;
+        self.leveling_up = false;
+        self.score = self.compute_score();
+        self.build_draw_buffers();
+    }
+
     pub fn update(&mut self, raw_dt: f32) {
         self.audio_beam_count = 0;
         self.audio_kill_count = 0;
@@ -44,7 +52,12 @@ impl Game {
             raw_dt
         };
 
+        let rush = self.is_rush();
+        let session_length = if rush { RUSH_LENGTH } else { SESSION_LENGTH };
         self.time += dt;
+        if rush {
+            self.time = self.time.min(session_length);
+        }
         self.record_rank_timeline();
         self.hit_flash_positions.clear();
         self.raw_popups.clear();
@@ -246,31 +259,48 @@ impl Game {
         }
 
         // Wave system with adaptive breather.
-        self.wave_timer += dt;
-        let wave_shape = self.wave_shape();
-        let breather = self.breather_for_shape(wave_shape);
-        if self.wave_timer >= WAVE_DURATION + breather {
-            self.wave_timer = 0.0;
-            self.wave += 1;
+        let last_wave = self.wave;
+        let in_breather = if rush {
+            // Derive the route and wave clocks from run time, so frame-rate
+            // differences don't move the course windows relative to bosses.
+            self.wave = ((self.time / RUSH_WAVE) as u32).min((RUSH_LENGTH / RUSH_WAVE) as u32 - 1);
+            self.wave_timer = self.time - self.wave as f32 * RUSH_WAVE;
+            self.wave_timer > RUSH_WAVE - 1.0
+        } else {
+            self.wave_timer += dt;
+            let breather = self.breather_for_shape(self.wave_shape());
+            if self.wave_timer >= WAVE_DURATION + breather {
+                self.wave_timer = 0.0;
+                self.wave += 1;
+            }
+            self.wave_timer > WAVE_DURATION
+        };
+        if self.wave != last_wave {
             self.wave_clear_timer = WAVE_CLEAR_BANNER_DURATION;
             self.wave_event_fired = false;
             self.maybe_fire_wave_event();
         }
-        let in_breather = self.wave_timer > WAVE_DURATION;
 
         if self.boss_breather_timer > 0.0 {
             self.boss_breather_timer = (self.boss_breather_timer - dt).max(0.0);
         }
-        self.maybe_spawn_lattice();
-        self.maybe_spawn_sentinel();
-        self.maybe_spawn_sovereign();
-        self.maybe_spawn_hydra();
-        self.maybe_spawn_eclipse();
-        self.maybe_spawn_void_prism();
-        self.maybe_spawn_endless_boss();
+        if rush {
+            self.update_rush_boss_window();
+            self.update_rifts(prev_player_pos);
+        } else {
+            self.maybe_spawn_lattice();
+            self.maybe_spawn_sentinel();
+            self.maybe_spawn_sovereign();
+            self.maybe_spawn_hydra();
+            self.maybe_spawn_eclipse();
+            self.maybe_spawn_void_prism();
+            self.maybe_spawn_endless_boss();
+        }
         self.update_boss(dt);
         self.update_void_shockwaves(dt);
-        self.update_obelisk(dt);
+        if !rush {
+            self.update_obelisk(dt);
+        }
 
         // Spawn enemies (wave-based).
         let enemy_cap = self.enemy_cap_for_wave();
@@ -885,10 +915,7 @@ impl Game {
 
         // Player death check (early, before beams fire).
         if self.player.hp <= 0.0 {
-            self.player.hp = 0.0;
-            self.dead = true;
-            self.score = self.compute_score();
-            self.build_draw_buffers();
+            self.finish_player_death();
             return;
         }
 
@@ -946,6 +973,12 @@ impl Game {
 
         self.update_extra_weapons(dt);
         self.update_aim_trainer(dt, raw_dt, deadeye_was_active);
+        // A sniper can land a lethal shot after the contact check, including
+        // on the last frame of the score attack.
+        if rush && self.player.hp <= 0.0 {
+            self.finish_player_death();
+            return;
+        }
 
         // Beam visual ageing.
         for b in &mut self.beams {
@@ -1329,9 +1362,20 @@ impl Game {
             self.start_boss_death();
         }
 
-        // Session victory (survived 15 minutes — skipped once player chooses Endless Mode).
-        if !self.endless_mode && self.time >= SESSION_LENGTH && !self.dead {
+        if rush {
+            // Mass kills add shake once per enemy. Keep the next target readable.
+            self.shake_amount = self.shake_amount.min(12.0);
+        }
+        // Survival bonus (skipped once player chooses Endless Mode).
+        if !self.endless_mode && self.time >= session_length && !self.dead {
             self.dead = true;
+            if rush {
+                // Credit a last-second kill even if its death animation hasn't finished.
+                if self.boss.as_ref().is_some_and(|b| b.state == BossState::Dying) {
+                    self.finish_boss_death();
+                }
+                self.leveling_up = false;
+            }
             self.score = self.compute_score() + 500; // survival bonus
             self.build_draw_buffers();
             return;

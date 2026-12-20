@@ -5,7 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
     <meta name="color-scheme" content="dark" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>PRISM — Refracted Light Roguelite</title>
+    <link rel="preload" href="/space-grotesk.woff2" as="font" type="font/woff2" crossorigin />
+    <title>Prism · Rift Rush &amp; Classic</title>
     <style>
       :root {
         --bg: #02030a;
@@ -19,7 +20,7 @@
         --faint: rgba(184, 240, 255, 0.24);
         --line: rgba(132, 236, 255, 0.22);
         --font-mono: "Cascadia Mono", "SFMono-Regular", Consolas, ui-monospace, monospace;
-        --font-display: "Segoe UI Variable Display", "Bahnschrift", "Inter", system-ui, -apple-system, sans-serif;
+        --font-display: "Space Grotesk", "Segoe UI Variable Display", "Bahnschrift", "Inter", system-ui, -apple-system, sans-serif;
         --hud-shadow: 0 1px 4px rgba(0, 0, 0, 1), 0 0 14px rgba(0, 0, 0, 0.85);
       }
 
@@ -106,7 +107,6 @@
         z-index: 12;
       }
       #sys-bar-left  { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      #sys-bar-mid   { flex: 1; text-align: center; color: rgba(184, 240, 255, 0.36); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       #sys-bar-right {
         flex: 1;
         display: flex;
@@ -132,7 +132,6 @@
         border-color: rgba(125, 244, 255, 0.65);
         background: rgba(125, 244, 255, 0.14);
       }
-      #sys-uplink { color: #7dffb0; margin-left: 4px; }
 
       /* ── HUD container ────────────────────────────── */
       #hud {
@@ -231,32 +230,6 @@
         letter-spacing: 2px;
         color: var(--gold);
       }
-      #aim-stacks-val {
-        font-size: 7.5px;
-        letter-spacing: 1.2px;
-        color: #8df4ff;
-      }
-      #perk-row {
-        display: grid;
-        grid-template-columns: repeat(4, 1fr);
-        gap: 3px;
-        margin: 1px 0;
-      }
-      .perk-pip {
-        font-size: 7px;
-        letter-spacing: 0.6px;
-        text-align: center;
-        padding: 2px 2px;
-        border: 1px solid rgba(184, 240, 255, 0.18);
-        color: rgba(184, 240, 255, 0.32);
-        background: rgba(2, 8, 22, 0.45);
-      }
-      .perk-pip.unlocked {
-        border-color: var(--gold);
-        color: #fff6c2;
-        background: rgba(255, 217, 94, 0.22);
-        box-shadow: 0 0 8px rgba(255, 217, 94, 0.35);
-      }
       #overdrive-wrap {
         display: flex;
         flex-direction: column;
@@ -328,12 +301,6 @@
       #surge-wrap.tier-2 #surge-fill { background: linear-gradient(90deg, #9f6eff, #e2b8ff); }
       #surge-wrap.tier-3 #surge-fill { background: linear-gradient(90deg, #ffae38, #fff19c); }
       #surge-wrap.tier-4 #surge-fill { background: linear-gradient(90deg, #5ef6ff, #ff66d4, #ffe875); }
-      #surge-stats {
-        font-size: 7px;
-        letter-spacing: 0.9px;
-        color: rgba(235, 250, 255, 0.88);
-        line-height: 1.35;
-      }
       #aim-hud-sub {
         display: flex;
         justify-content: space-between;
@@ -594,223 +561,6 @@
       @keyframes fade-in {
         from { opacity: 0; }
         to   { opacity: 1; }
-      }
-
-      /* ── BESPOKE TITLE SCREEN (Asymmetric Kinetic Editorial Layout) ── */
-      #title-screen {
-        z-index: 45;
-        pointer-events: none;
-        align-items: center;
-        justify-content: flex-start;
-        padding: clamp(20px, 4vw, 64px);
-        overflow-y: auto;
-        background: linear-gradient(
-          102deg,
-          rgba(2, 5, 16, 0.90) 0%,
-          rgba(3, 8, 22, 0.68) 48%,
-          rgba(2, 5, 16, 0.10) 78%,
-          rgba(2, 5, 16, 0.34) 100%
-        );
-      }
-      #title-column {
-        pointer-events: auto;
-        max-width: 560px;
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-      }
-      #title-kicker {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        font-size: 9px;
-        letter-spacing: 4px;
-        color: var(--accent);
-      }
-      #title-kicker::before {
-        content: '';
-        width: 24px;
-        height: 2px;
-        background: linear-gradient(90deg, var(--accent), var(--accent2));
-      }
-      #title-wordmark {
-        font-family: var(--font-display);
-        font-size: clamp(52px, 8vw, 88px);
-        font-weight: 700;
-        letter-spacing: 14px;
-        line-height: 0.92;
-        margin: 0;
-        background: linear-gradient(125deg, #ffffff 15%, #9af6ff 55%, #d6adff 82%, #ffe28a 100%);
-        -webkit-background-clip: text;
-        background-clip: text;
-        color: transparent;
-        filter: drop-shadow(0 0 32px rgba(125, 244, 255, 0.32));
-      }
-      #title-spectrum-rule {
-        height: 2px;
-        width: 100%;
-        background: linear-gradient(90deg, #62f4ff 0%, #ff5cc8 38%, #c99bff 65%, #ffd95e 85%, transparent 100%);
-      }
-      #pilot-bar {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        flex-wrap: wrap;
-      }
-      .pilot-field {
-        display: flex;
-        align-items: center;
-        gap: 7px;
-        padding: 4px 10px;
-        background: rgba(7, 16, 36, 0.72);
-        border: 1px solid rgba(132, 236, 255, 0.26);
-        clip-path: polygon(7px 0, 100% 0, calc(100% - 7px) 100%, 0 100%);
-      }
-      .pilot-field label {
-        font-size: 8px;
-        letter-spacing: 2px;
-        color: var(--dim);
-      }
-      #callsign-input {
-        background: transparent;
-        border: none;
-        outline: none;
-        color: #ffffff;
-        font-family: var(--font-mono);
-        font-size: 10px;
-        font-weight: 700;
-        letter-spacing: 2px;
-        width: 118px;
-        text-transform: uppercase;
-        -webkit-user-select: text;
-        user-select: text;
-      }
-      #ghost-net-status {
-        font-size: 8.5px;
-        letter-spacing: 1.8px;
-        color: #ff8df2;
-        padding: 4px 10px;
-        border: 1px solid rgba(255, 92, 200, 0.32);
-        background: rgba(255, 72, 188, 0.09);
-        clip-path: polygon(7px 0, 100% 0, calc(100% - 7px) 100%, 0 100%);
-      }
-      #core-section-label {
-        font-size: 8px;
-        letter-spacing: 3px;
-        color: var(--dim);
-        margin-bottom: -6px;
-      }
-      #core-grid {
-        display: grid;
-        grid-template-columns: repeat(2, 1fr);
-        gap: 8px;
-      }
-      @media (max-width: 560px) {
-        #core-grid { grid-template-columns: 1fr; }
-      }
-      .core-card {
-        --cc: #7df4ff;
-        padding: 9px 11px;
-        border: none;
-        text-align: left;
-        cursor: pointer;
-        font-family: var(--font-mono);
-        color: var(--ink);
-        background: linear-gradient(140deg, rgba(10, 22, 48, 0.84), rgba(4, 9, 22, 0.90));
-        clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
-        box-shadow: inset 0 0 0 1px rgba(132, 236, 255, 0.22);
-        transition: transform 140ms ease, box-shadow 140ms ease, background 140ms ease;
-        display: flex;
-        flex-direction: column;
-        gap: 3px;
-      }
-      .core-card:hover {
-        transform: translateY(-2px);
-        box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--cc) 65%, #fff);
-      }
-      .core-card.selected {
-        background: linear-gradient(140deg, color-mix(in srgb, var(--cc) 22%, rgba(8, 18, 42, 0.92)), rgba(5, 10, 26, 0.95));
-        box-shadow: inset 0 0 0 1.8px var(--cc), 0 0 18px color-mix(in srgb, var(--cc) 28%, transparent);
-      }
-      .core-card-top {
-        display: flex;
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 2px;
-      }
-      .core-card-name {
-        font-family: var(--font-display);
-        font-size: 12.5px;
-        font-weight: 700;
-        letter-spacing: 2px;
-        color: #ffffff;
-        white-space: nowrap;
-      }
-      .core-card-tag {
-        font-size: 7.5px;
-        font-weight: 700;
-        letter-spacing: 1.5px;
-        color: var(--cc);
-        white-space: nowrap;
-      }
-      .core-card-desc {
-        font-size: 8.5px;
-        line-height: 1.4;
-        color: rgba(210, 240, 255, 0.76);
-      }
-      #title-guide {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        padding: 2px 0;
-      }
-      .guide-step {
-        display: flex;
-        align-items: baseline;
-        gap: 10px;
-        font-size: 9.5px;
-        line-height: 1.45;
-        color: rgba(196, 238, 255, 0.74);
-      }
-      .guide-num {
-        font-weight: 700;
-        color: var(--gold);
-        letter-spacing: 2px;
-        flex-shrink: 0;
-      }
-      .guide-step strong { color: #f2fdff; font-weight: 600; letter-spacing: 0.8px; }
-
-      #title-actions {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 12px;
-        margin-top: 4px;
-      }
-      #title-best {
-        font-size: 9.5px;
-        letter-spacing: 2.5px;
-        color: var(--gold);
-        min-height: 14px;
-      }
-      #title-keys {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px 14px;
-        font-size: 8.5px;
-        letter-spacing: 1.5px;
-        color: rgba(184, 236, 255, 0.56);
-        padding-top: 6px;
-        border-top: 1px solid rgba(132, 236, 255, 0.12);
-      }
-      .kbd {
-        display: inline-block;
-        padding: 1px 6px;
-        margin-right: 4px;
-        font-size: 8px;
-        font-weight: 700;
-        color: #eefaff;
-        border: 1px solid rgba(132, 236, 255, 0.32);
-        background: rgba(125, 244, 255, 0.08);
       }
 
       /* ── BESPOKE HOLOGRAPHIC SHARD PICKER (Balatro × Transistor craft) ── */
@@ -1224,6 +974,7 @@
       ::-webkit-scrollbar-track { background: transparent; }
       ::-webkit-scrollbar-thumb { background: var(--line); }
     </style>
+    <link rel="stylesheet" href="/src/arena.css" />
   </head>
   <body>
     <canvas id="canvas"></canvas>
@@ -1235,54 +986,110 @@
     <div class="corner corner-br" aria-hidden="true"></div>
 
     <!-- Top slim telemetry bar -->
-    <div id="sys-bar">
+    <div id="sys-bar" inert>
       <span id="sys-bar-left">PRISM · OPTICAL SPECTRUM ENGINE</span>
-      <span id="sys-bar-mid">SPHERICAL ARENA · RESONANCE AUDIO</span>
       <span id="sys-bar-right">
         <button id="sys-music-btn" class="sys-action" type="button">MUSIC: ON</button>
         <button id="sys-mute-btn" class="sys-action" type="button">SFX: ON</button>
-        <button id="sys-pause-btn" class="sys-action" type="button">PAUSE</button>
-        <span id="sys-uplink">● ONLINE</span>
+        <button aria-label="Pause" id="sys-pause-btn" class="sys-action" type="button">PAUSE</button>
       </span>
     </div>
 
     <div id="status">loading…</div>
 
     <!-- BESPOKE TITLE SCREEN (Asymmetric editorial over live mouse-reactive prism!) -->
-    <div id="title-screen" class="overlay shown">
-      <div id="title-column">
-        <div id="title-kicker">PRISM 2.0 · RUST + WASM + WEBGL2 · SPHERICAL ACTION ROGUELITE</div>
-        <h1 id="title-wordmark">PRISM</h1>
-        <div id="title-spectrum-rule"></div>
-        <div id="pilot-bar">
-          <div class="pilot-field">
-            <label for="callsign-input">CALLSIGN</label>
-            <input id="callsign-input" type="text" maxlength="14" value="PRISM-01" autocomplete="off" spellcheck="false" />
-          </div>
-          <div id="ghost-net-status">● GHOST UPLINK · SYNCING…</div>
+    <main id="title-screen" class="overlay shown">
+      <div id="cosmos" aria-hidden="true"><div id="glass"></div><canvas id="stardust"></canvas></div>
+      <header id="lobby-header">
+        <label class="pilot" title="Edit callsign">
+          <svg viewBox="0 0 40 40" class="insignia" aria-hidden="true">
+            <path d="M20 2 38 33 20 26 2 33Z" fill="#2a5da4" stroke="#64cfff"/>
+            <path d="M20 2 20 26 2 33Z" fill="#7aefff"/><path d="M20 2 28 26 38 33Z" fill="#d4a6ff"/>
+            <path d="M20 10 27 28 20 24 13 28Z" fill="#07122a"/><path d="M20 28 24 30 20 38 16 30Z" fill="#fff"/>
+          </svg>
+          <span><small>Pilot</small>
+            <input id="callsign-input" type="text" aria-label="Pilot callsign" maxlength="14" autocomplete="off" spellcheck="false" /></span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16 17 3l4 4-13 13-5 1zM14 6l4 4"/></svg>
+        </label>
+        <nav aria-label="Game options">
+          <button id="records" aria-label="Run records" title="Run records">
+            <svg viewBox="0 0 24 24"><path d="M7 4h10v6q0 5-5 6-5-1-5-6zM7 6H3q0 7 5 7M17 6h4q0 7-5 7M12 16v4m-4 0h8"/></svg><span>Records</span>
+          </button>
+          <button id="controls" aria-label="How to play" title="How to play">
+            <svg viewBox="0 0 24 24"><path d="M7 6h10q3 0 4 5l1 6q-.5 4-4 1l-3-3H9l-3 3q-3.5 3-4-1l1-6q1-5 4-5zM6 11h4M8 9v4M15 12h.2m2.6-2h.2"/></svg><span>How to play</span>
+          </button>
+          <button id="settings" aria-label="Settings" title="Settings">
+            <svg viewBox="0 0 24 24"><path d="M10 3h4l.7 2.4 2 .9 2.4-1 2 3.5-1.8 2 .1 2.4 1.7 2-2 3.4-2.4-.9-2 1-.7 2.3h-4l-.7-2.3-2-1-2.4.9-2-3.4 1.7-2v-2.4l-1.7-2 2-3.5 2.4 1 2-.9Z"/><circle cx="12" cy="12" r="3.3"/></svg>
+          </button>
+        </nav>
+      </header>
+
+      <div id="launch">
+        <h1 aria-label="Prism">
+          <svg role="img" aria-label="Prism" viewBox="0 0 506 88" id="wordmark">
+            <defs>
+              <linearGradient id="silver" x2=".16" y2="1">
+                <stop stop-color="#fff"/><stop offset=".58" stop-color="#f4faff"/><stop offset="1" stop-color="#a9ccfb"/>
+              </linearGradient>
+              <path id="logo" d="M0 2H72L87 17V42L72 57H21V86H0V39H64L67 36V23L64 20H0Z
+                M115 2H186L201 17V41L187 55H176L206 86H179L151 56H136V86H115V39H177L181 35V24L177 20H115Z
+                M233 2H254V86H233Z
+                M298 2H370L359 20H308L304 24V33L308 37H358L372 51V71L357 86H282L293 68H347L351 64V57L347 53H298L283 38V17Z
+                M401 86V2H420L453 45L486 2H505V86H484V36L453 76L422 36V86Z"/>
+            </defs>
+            <use href="#logo" fill="#692fff" x="1" y="2"/>
+            <use href="#logo" fill="#5cfcff" x="-1" y="1"/>
+            <use href="#logo" fill="url(#silver)"/>
+          </svg>
+        </h1>
+        <div id="modes" role="group" aria-label="Game mode">
+          <button data-mode="rush" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="m14 1-11 13h8l-2 9 12-14h-8z"/></svg>Rift Rush</button>
+          <button data-mode="classic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M12 2.5q-10 9.5 0 19 10-9.5 0-19M3 12h18"/></svg>Classic</button>
+          <button data-mode="daily" id="btn-daily"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v5m8-5v5M3 11h18M8 16h3"/></svg>Daily</button>
         </div>
-        <div id="core-section-label">SELECT PRISM CORE ARCHETYPE</div>
-        <div id="core-grid"></div>
-        <div id="title-guide">
-          <div class="guide-step"><span class="guide-num">01</span><span><strong>15:00 RUN · 6 MULTI-PHASE BOSSES</strong> — Lattice, Sentinel, Mirror Sovereign, Hydra, Chrono Eclipse &amp; Void Prism (+ Endless).</span></div>
-          <div class="guide-step"><span class="guide-num">02</span><span><strong>RESONANCE SURGE POWER-UP &amp; GHOST DUELS</strong> — Every snipe immediately ignites a 4-tier build-scaling Surge (up to +200% DMG, +100% Fire Rate, 3.5× XP Vacuum &amp; supercharged Shards) + charges <strong>RMB Dead-Eye</strong>.</span></div>
-          <div class="guide-step"><span class="guide-num">03</span><span><strong>SHARD SYNERGIES &amp; OBELISKS</strong> — Every shard transforms auto-beams AND mouse sniping; capture Golden Obelisks for +2 Relic Chests.</span></div>
-        </div>
-        <div id="title-actions">
-          <button id="btn-play" class="prism-btn" type="button">PLAY RUN</button>
-          <button id="btn-daily" class="prism-btn gold" type="button">DAILY CHALLENGE</button>
-        </div>
+        <div id="mode-detail" aria-live="polite"></div>
+        <div class="section-cap">Select core</div>
+        <div id="core-grid" role="group" aria-label="Prism core"></div>
+        <div id="core-detail" aria-live="polite"></div>
+        <button id="btn-play" disabled><svg viewBox="0 0 20 20"><path d="M4 2 18 10 4 18Z"/></svg><span>Loading</span><kbd>Enter</kbd></button>
         <div id="title-best"></div>
-        <div id="title-keys">
-          <span><span class="kbd">WASD</span>MOVE</span>
-          <span><span class="kbd">LMB</span>COUNTER-SNIPE / TRACK</span>
-          <span><span class="kbd">RMB</span><span class="kbd">Q</span>DEAD-EYE OVERDRIVE</span>
-          <span><span class="kbd">SPACE</span>PHASE DASH</span>
-          <span><span class="kbd">1–3</span>SHARDS</span>
-          <span><span class="kbd">GAMEPAD</span>TWIN-STICK</span>
-        </div>
       </div>
-    </div>
+      <footer>
+        <span id="ghost-net-status"></span>
+        <div id="title-keys"><span><kbd>WASD</kbd> Move</span><span><kbd>Space</kbd> Dash</span><span><kbd>LMB</kbd> Snipe</span><span><kbd>Q</kbd> Dead-Eye</span></div>
+      </footer>
+    </main>
+
+    <dialog id="lobby-dialog" aria-labelledby="dialog-title">
+      <div class="dialog-head">
+        <h2 id="dialog-title"></h2>
+        <button id="close-dialog" aria-label="Close"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+      </div>
+      <div id="settings-panel" hidden>
+        <button data-toggle="btn-toggle-music">Music <strong></strong></button>
+        <button data-toggle="btn-toggle-sound">Sound effects <strong></strong></button>
+        <button data-toggle="btn-toggle-fx">Visual effects <strong></strong></button>
+        <button data-toggle="btn-toggle-numbers">Damage numbers <strong></strong></button>
+      </div>
+      <div id="controls-panel" hidden>
+        <p>Glide past enemies while your prism fires automatically. Collect glowing diamonds to level up and choose a shard. Pair matching shards at level 3 for a synergy.</p>
+        <h3>Rift Rush</h3>
+        <p>Fly through gates 1, 2 and 3 in order within eight seconds. Each gate restores your dash. All three trigger a blast that clears shots and hits the boss.</p>
+        <h3>Classic &amp; Daily</h3>
+        <p>Survive 15 minutes. Hold your ground inside gold obelisks to earn relics. Snipe pink ghosts before they fire, then sweep over targets with a charged Dead-Eye.</p>
+        <table><thead><tr><th>Action</th><th>Keyboard</th><th>Gamepad</th><th>Touch</th></tr></thead>
+          <tbody>
+            <tr><td>Move</td><td>WASD / arrows</td><td>Left stick</td><td>Drag</td></tr>
+            <tr><td>Dash</td><td>Space / Shift</td><td>A / LT</td><td>Double tap</td></tr>
+            <tr><td>Snipe / track</td><td>Click / hold</td><td>Aim + RT</td><td>Tap / hold</td></tr>
+            <tr><td>Dead-Eye</td><td>Q / right click</td><td>LB</td><td>Gold button</td></tr>
+            <tr><td>Pick shard</td><td>1 / 2 / 3</td><td>D-pad + A</td><td>Tap</td></tr>
+            <tr><td>Pause</td><td>Esc</td><td>Start</td><td>Pause</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div id="records-panel" hidden></div>
+    </dialog>
 
     <!-- IN-GAME HUD -->
     <div id="hud" class="hidden">
@@ -1301,20 +1108,12 @@
             <span id="aim-tier-val">FOCUS ×1.0</span>
             <span id="aim-combo-val">DUELS 0</span>
           </div>
-          <div id="aim-stacks-val">OPTICAL 0 · +0% DMG · +0% CRIT</div>
-          <div id="perk-row">
-            <span class="perk-pip" id="perk-0" title="3 Optical Stacks: Weakpoint Sight">3·SIGHT</span>
-            <span class="perk-pip" id="perk-1" title="7 Optical Stacks: Prism Ricochet">7·RICO</span>
-            <span class="perk-pip" id="perk-2" title="12 Optical Stacks: Phase Refund">12·DASH</span>
-            <span class="perk-pip" id="perk-3" title="20 Optical Stacks: Spectral Overclock">20·OVER</span>
-          </div>
           <div id="surge-wrap">
             <div id="surge-header">
               <span id="surge-label">⚡ SURGE · SNIPE TO IGNITE</span>
               <span id="surge-tier-badge">OFF</span>
             </div>
             <div id="surge-bar"><div id="surge-fill"></div></div>
-            <div id="surge-stats">HIT TARGETS FOR BUILD-SCALED POWER-UP</div>
           </div>
           <div id="overdrive-wrap">
             <div id="overdrive-label">
@@ -1330,9 +1129,11 @@
         </div>
       </div>
 
+      <div id="rift-guide" hidden></div>
       <div id="timer-wrap">
         <div id="wave-label">WAVE 1</div>
         <div id="timer">0:00</div>
+        <div id="route-progress" class="routes" aria-hidden="true"></div>
         <div id="endless-badge">∞ ENDLESS OVERDRIVE</div>
       </div>
 
@@ -1390,7 +1191,7 @@
         </div>
         <div id="death-stats"></div>
         <div id="death-actions">
-          <div id="death-hint">SPACE / ENTER TO RESTART</div>
+          <button id="death-home" class="prism-btn ghost" type="button">MAIN MENU</button>
           <button id="btn-copy-telemetry" class="prism-btn ghost" type="button">COPY TELEMETRY</button>
           <button id="btn-continue-endless" class="prism-btn gold" type="button">CONTINUE ENDLESS</button>
           <button id="death-restart" class="prism-btn" type="button">PLAY AGAIN</button>
@@ -1404,7 +1205,8 @@
       <div id="pause-now-playing">♪ CRYSTAL OVERTURE</div>
       <div id="pause-buttons">
         <button id="btn-resume" class="prism-btn" type="button">RESUME</button>
-        <button id="btn-restart-pause" class="prism-btn ghost" type="button">NEW RUN</button>
+        <button id="btn-restart-pause" class="prism-btn ghost" type="button">RESTART</button>
+        <button id="pause-home" class="prism-btn ghost" type="button">MAIN MENU</button>
         <button id="btn-toggle-music" class="prism-btn ghost" type="button">MUSIC: ON</button>
         <button id="btn-toggle-sound" class="prism-btn ghost" type="button">SFX: ON</button>
         <button id="btn-toggle-fx" class="prism-btn ghost" type="button">FX: HIGH</button>

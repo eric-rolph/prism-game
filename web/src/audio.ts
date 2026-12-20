@@ -1,3 +1,4 @@
+import { RIFT_OPEN, RIFT_TOUCH, RIFT_BURST, RIFT_EXPIRE } from './rifts.js';
 // Unified Procedural Audio & Harmonic Soundtrack Controller for Prism.
 // Pairs the multi-section classic/modern MusicEngine with harmonically-locked crystalline SFX:
 //   - Gem pickups, Aim-Trainer flick hits, and Supernova detonations pull consonant pitches directly
@@ -227,6 +228,15 @@ export class AudioManager {
     return this.music ? this.music.getNowPlaying() : 'CRYSTAL OVERTURE';
   }
 
+  public stopCombatVoices(): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    for (const gain of [this.beamGain, this.trackGain]) {
+      gain?.gain.cancelScheduledValues(now);
+      gain?.gain.setTargetAtTime(0, now, .035);
+    }
+  }
+
   public duck(pausedOrModal: boolean): void {
     this.ducked = pausedOrModal;
     this.applySfxBus();
@@ -340,6 +350,8 @@ export class AudioManager {
     src.stop(now + duration + 0.02);
   }
 
+  private gateVoice = 0;
+
   public tick(
     dt: number,
     beamCount: number,
@@ -432,6 +444,21 @@ export class AudioManager {
     }
 
     // 6. FPS Aim-Trainer & Ghost Sniper precision audio feedback!
+    if (eventBits & RIFT_OPEN) {
+      this.gateVoice = 0;
+      this.playGlassBell(this.harmonicNote(2), .062, .55, 0, true);
+    }
+    if (eventBits & RIFT_TOUCH) {
+      this.gateVoice++;
+      this.playGlassBell(this.harmonicNote(this.gateVoice === 1 ? 4 : 6), .13, .46, 0, true);
+    }
+    if (eventBits & RIFT_BURST) {
+      this.playFilteredNoise('lowpass', 3800, 110, 1.25, .22, .5);
+      for (const degree of [3, 6, 9]) {
+        this.playGlassBell(this.harmonicNote(degree), .09, .94, (degree - 6) * .2, true);
+      }
+    }
+    if (eventBits & RIFT_EXPIRE) this.playFilteredNoise('bandpass', 860, 240, 1.5, .06, .18);
     if (eventBits & AUDIO_AIM_HIT) this.playAimHit(aimCombo);
     if (eventBits & AUDIO_AIM_COMPLETE) this.playAimDrillComplete();
     if (eventBits & AUDIO_AIM_MISS) this.playAimMiss();

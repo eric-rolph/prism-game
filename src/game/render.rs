@@ -588,7 +588,7 @@ impl Game {
                 b: 1.0,
                 a: 1.0,
                 glow: 1.45 + self.player.altitude * 0.8 + intensity * 0.45,
-                shape: SHAPE_PRISM,
+                shape: SHAPE_PLAYER,
             });
 
             // Halo enhancement: bright crystalline center when Halo is owned.
@@ -751,7 +751,8 @@ impl Game {
                                 if boss.shield_hp[i] <= 0.0 {
                                     continue;
                                 }
-                                let shield_fill = boss.shield_hp[i] / SENTINEL_SHIELD_HP;
+                                let shield_fill = boss.shield_hp[i]
+                                    / if self.is_rush() { RUSH_SHIELD_HP } else { SENTINEL_SHIELD_HP };
                                 let sp =
                                     self.camera_project(Self::sentinel_shield_pos(boss, i));
                                 self.circle_buf.push(CircleInstance {
@@ -804,7 +805,7 @@ impl Game {
                             if boss.lobe_hp[i] <= 0.0 && boss.state != BossState::Dying {
                                 continue;
                             }
-                            let lobe_fill = (boss.lobe_hp[i] / HYDRA_HP_PER_LOBE).clamp(0.0, 1.0);
+                            let lobe_fill = (boss.lobe_hp[i] / (boss.max_hp / 3.0)).clamp(0.0, 1.0);
                             let lp = self.camera_project(Self::hydra_lobe_pos(boss, i));
                             let [r, g, b] = HYDRA_LOBE_COLORS[i];
                             self.circle_buf.push(CircleInstance {

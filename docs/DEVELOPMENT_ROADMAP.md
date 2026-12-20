@@ -1,6 +1,15 @@
 # Prism Development Roadmap
 
-Updated May 1, 2026.
+## December 2026 release
+
+- **Rift Rush** adds a three-minute alternative to Classic. Fifteen timed routes reward steering and dash timing. Sentinel, Hydra, and Void Prism each get a 30-second window. The Rush score table is separate from Classic and Daily.
+- Classic and Daily retain the full six-boss arc and Endless option. All modes use the revised WebGL arena, distinct player emblems and mobile aiming.
+- The lobby now includes settings, controls and saved-seed retries. See the [README](../README.md) for current controls and scoring.
+- Run `cargo test --release rush_report -- --ignored --nocapture` to compare openings and full runs. The pilots are scripted. For the next balance pass, measure first-link time, missed routes and deaths by boss window with human players on touch and desktop.
+
+## May 2026 planning baseline
+
+The sections below preserve the earlier planning notes and milestones.
 
 This roadmap is the living source of truth for the next Prism pushes. It supersedes the early April review docs where they describe the game as missing health, waves, gems, enemy variety, a spatial background, or shard synergies; those foundations now exist. The next phase is about turning the 15-minute run into a deliberate arc with bosses, more expressive upgrade decisions, audio, replay goals, and playtest-driven balance.
 

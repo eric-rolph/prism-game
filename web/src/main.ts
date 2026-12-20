@@ -1,6 +1,8 @@
 // Bootstrap for Prism — wires WASM ↔ WebGL2 Spectral Renderer ↔ 2D Tactical/Aim Overlay
 // ↔ Input (KB/Mouse/Touch/Twin-Stick Gamepad) ↔ Multi-Section Adaptive Music & Harmonic SFX.
 
+import { coreIcon, Mode, MODES, setupDialogs, starfield, syncLobbySettings } from './lobby.js';
+import { RiftOverlay } from './rifts.js';
 import init, { Game } from '../wasm/prism.js';
 import { Renderer, VisualQuality } from './renderer.js';
 import { Input } from './input.js';
@@ -11,7 +13,6 @@ import { GhostNetwork, getSavedCallsign, saveCallsign } from './ghosts.js';
 
 const CIRCLE_STRIDE_FLOATS = 9;
 const BEAM_STRIDE_FLOATS = 10;       // layout from WASM (read only)
-const BEAM_AUGMENTED_STRIDE = 11;    // +1 form_progress float injected before upload
 const POPUP_STRIDE_FLOATS = 4;
 const AIM_TARGET_STRIDE_FLOATS = 10;
 
@@ -24,7 +25,6 @@ const AUDIO_AIM_COMPLETE = 1 << 10;
 const AUDIO_AIM_MISS = 1 << 11;
 const AUDIO_GHOST_LOCK = 1 << 12;
 const AUDIO_GHOST_SHOT = 1 << 13;
-const AUDIO_DEADEYE_START = 1 << 14;
 const AUDIO_DEADEYE_VOLLEY = 1 << 15;
 const AUDIO_OBELISK_CAPTURE = 1 << 16;
 const AUDIO_WEAKPOINT_CRIT = 1 << 17;
@@ -67,10 +67,10 @@ const RANK_TIMELINE_BUCKETS = 16;
 // Must stay in index-lock with Rust's PrismCore enum (src/entities.rs).
 interface CoreMeta { name: string; color: string; loadout: string; bonus: string }
 const PRISM_CORES: CoreMeta[] = [
-  { name: 'SNIPER LENS',       color: '#7df4ff', loadout: 'LENS + REFRACT',            bonus: '+25% Sniper DMG · Built-in Ricochet · Faster Dead-Eye' },
-  { name: 'PHASE BLADE',       color: '#5fffff', loadout: 'PHASE STEP L2 + MOMENTUM',  bonus: '+25% Dash Reach · 2× Chromatic Warp-Slice DMG' },
-  { name: 'REFRACTION NOVA',   color: '#c99bff', loadout: 'SPLIT + MIRROR',            bonus: '+15% Auto-Salvo Cadence · Wide Bullet-Heaven Fan' },
-  { name: 'RESONANCE CONDUIT', color: '#ff73d2', loadout: 'CASCADE + ARC · 2 STACKS',  bonus: '2× Optical Stacks & Bonus Reroll/Banish on Ghost Duels' },
+  { name: 'Sniper Lens', color: '#79efff', loadout: 'Lens + Refract', bonus: '+25% snipe damage, ricochets and faster Dead-Eye.' },
+  { name: 'Phase Blade', color: '#c397ff', loadout: 'Phase Step II + Momentum', bonus: 'Dash 25% farther and deal double damage on your trail.' },
+  { name: 'Refraction Nova', color: '#ffb95f', loadout: 'Split + Mirror', bonus: 'Fire 15% faster in a wide fan, both forward and back.' },
+  { name: 'Resonance Conduit', color: '#ff78b3', loadout: 'Cascade + Arc', bonus: 'Win duels for double mastery and extra draft options.' },
 ];
 
 // Must stay in index-lock with Rust's OverclockKind enum (src/shards.rs).
@@ -136,6 +136,8 @@ interface StoredRunSummary {
   outcome: RunOutcome;
   seed?: number;
   daily?: boolean;
+  links?: number;
+  core?: number;
   deathCause?: string;
   score: number;
   timeSeconds: number;
@@ -214,6 +216,9 @@ const isStoredRunSummary = (v: unknown): v is StoredRunSummary => {
   return r.version === 1 &&
     (r.outcome === 'VICTORY' || r.outcome === 'DEATH') &&
     typeof r.savedAt === 'string' &&
+    (r.seed === undefined || (typeof r.seed === 'number' && Number.isInteger(r.seed))) &&
+    (r.core === undefined || (Number.isInteger(r.core) && r.core >= 0 && r.core < PRISM_CORES.length)) &&
+    (r.links === undefined || (Number.isInteger(r.links) && r.links >= 0 && r.links <= 15)) &&
     typeof r.score === 'number' &&
     typeof r.timeSeconds === 'number' &&
     typeof r.rank === 'number' &&
@@ -237,9 +242,9 @@ const compareRuns = (a: StoredRunSummary, b: StoredRunSummary): number => {
   return b.kills - a.kills;
 };
 
-const readStoredRuns = (): StoredRunSummary[] => {
+const readStoredRuns = (rush = false): StoredRunSummary[] => {
   try {
-    const raw = window.localStorage.getItem(BEST_RUNS_STORAGE_KEY);
+    const raw = window.localStorage.getItem(rush ? 'prism.rushRuns.v1' : BEST_RUNS_STORAGE_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -254,13 +259,14 @@ const saveRunSummary = (summary: StoredRunSummary): {
   isNewBest: boolean;
   storageOk: boolean;
 } => {
-  const prev = readStoredRuns();
+  const rush = summary.links !== undefined;
+  const prev = readStoredRuns(rush);
   const prevBest = prev[0];
   const isNewBest = !prevBest || compareRuns(summary, prevBest) < 0;
   const runs = [...prev, summary].sort(compareRuns).slice(0, MAX_STORED_RUNS);
   let storageOk = true;
   try {
-    window.localStorage.setItem(BEST_RUNS_STORAGE_KEY, JSON.stringify(runs));
+    window.localStorage.setItem(rush ? 'prism.rushRuns.v1' : BEST_RUNS_STORAGE_KEY, JSON.stringify(runs));
   } catch {
     storageOk = false;
   }
@@ -268,14 +274,18 @@ const saveRunSummary = (summary: StoredRunSummary): {
 };
 
 const buildRankSparklineSvg = (game: Game, minutesActive: number): string => {
-  const count = Math.max(2, Math.min(RANK_TIMELINE_BUCKETS, Math.ceil(minutesActive) + 1));
-  const vals: number[] = [];
-  for (let i = 0; i < count; i++) vals.push(game.rank_at_minute(i));
+  // Each completed bucket holds the highest rank reached during that minute.
+  const vals = [0];
+  const completed = Math.min(RANK_TIMELINE_BUCKETS - 1, Math.ceil(minutesActive) - 1);
+  for (let i = 0; i < completed; i++) vals.push(game.rank_at_minute(i));
+  vals.push(game.rank());
+  const count = vals.length;
   const maxVal = Math.max(1, ...vals);
   const w = 320;
   const h = 58;
   const pts = vals.map((v, i) => {
-    const x = (i / (count - 1)) * (w - 8) + 4;
+    const fraction = i === count - 1 ? 1 : i / Math.max(minutesActive, 1);
+    const x = fraction * (w - 8) + 4;
     const y = h - 6 - (v / maxVal) * (h - 14);
     return [x, y] as const;
   });
@@ -335,9 +345,8 @@ async function main(): Promise<void> {
   const bossHudEl = getEl('boss-hud');
   const bossNameEl = getEl('boss-name');
   const bossFillEl = getEl('boss-fill');
+  const sysBarEl = getEl('sys-bar');
   const sysBarLeftEl = getEl('sys-bar-left');
-  const sysBarMidEl = getEl('sys-bar-mid');
-  const sysUplinkEl = getEl('sys-uplink');
   const sysMusicBtn = getEl('sys-music-btn') as HTMLButtonElement;
   const sysMuteBtn = getEl('sys-mute-btn') as HTMLButtonElement;
   const sysPauseBtn = getEl('sys-pause-btn') as HTMLButtonElement;
@@ -345,13 +354,10 @@ async function main(): Promise<void> {
   const aimHudEl = getEl('aim-hud');
   const aimTierValEl = getEl('aim-tier-val');
   const aimComboValEl = getEl('aim-combo-val');
-  const aimStacksValEl = getEl('aim-stacks-val');
-  const perkPipEls = [getEl('perk-0'), getEl('perk-1'), getEl('perk-2'), getEl('perk-3')];
   const surgeWrapEl = getEl('surge-wrap');
   const surgeLabelEl = getEl('surge-label');
   const surgeTierBadgeEl = getEl('surge-tier-badge');
   const surgeFillEl = getEl('surge-fill');
-  const surgeStatsEl = getEl('surge-stats');
   const overdriveTextEl = getEl('overdrive-text');
   const overdrivePctEl = getEl('overdrive-pct');
   const overdriveFillEl = getEl('overdrive-fill');
@@ -363,7 +369,6 @@ async function main(): Promise<void> {
   const ghostNetStatusEl = getEl('ghost-net-status');
   const coreGridEl = getEl('core-grid');
   const btnPlay = getEl('btn-play') as HTMLButtonElement;
-  const btnDaily = getEl('btn-daily') as HTMLButtonElement;
   const titleBestEl = getEl('title-best');
 
   const deathScreenEl = getEl('death-screen');
@@ -420,6 +425,7 @@ async function main(): Promise<void> {
 
   const renderer = new Renderer(canvas);
   const overlay = new OverlayRenderer(overlayCanvas);
+  const rifts = new RiftOverlay();
   const input = new Input(canvas);
   const audio = new AudioManager();
   const ghostNet = new GhostNetwork();
@@ -438,11 +444,12 @@ async function main(): Promise<void> {
 
   const updateGhostNetBadge = (): void => {
     const roster = ghostNet.getRoster();
+    ghostNetStatusEl.classList.toggle('online', ghostNet.online);
     if (ghostNet.online) {
       const pilotWord = ghostNet.humanCount === 1 ? 'PILOT' : 'PILOTS';
-      ghostNetStatusEl.textContent = `● LIVE GHOST NET · ${ghostNet.humanCount} ${pilotWord} · ${roster.length} SNIPERS`;
+      ghostNetStatusEl.textContent = `Ghost network online · ${ghostNet.humanCount} ${pilotWord.toLowerCase()} · ${roster.length} rivals`;
     } else {
-      ghostNetStatusEl.textContent = `● GHOST ROSTER · ${roster.length} ACE PHANTOMS READY`;
+      ghostNetStatusEl.textContent = `Local roster · ${roster.length} ghost rivals`;
     }
   };
   updateGhostNetBadge();
@@ -456,30 +463,32 @@ async function main(): Promise<void> {
     }
   } catch { /* ignore */ }
 
-  const renderCoreCards = (): void => {
-    coreGridEl.innerHTML = '';
-    PRISM_CORES.forEach((core, idx) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `core-card${idx === selectedCore ? ' selected' : ''}`;
-      btn.style.setProperty('--cc', core.color);
-      btn.innerHTML =
-        `<div class="core-card-top">` +
-          `<span class="core-card-name">${core.name}</span>` +
-          `<span class="core-card-tag">${core.loadout}</span>` +
-        `</div>` +
-        `<div class="core-card-desc">${core.bonus}</div>`;
-      btn.addEventListener('click', () => {
-        ensureAudio();
-        audio.playUiSelect();
-        selectedCore = idx;
-        try { window.localStorage.setItem(CORE_STORAGE_KEY, String(idx)); } catch { /* ignore */ }
-        renderCoreCards();
-      });
-      coreGridEl.appendChild(btn);
-    });
+  const coreLabels = ['Sniper', 'Phase', 'Nova', 'Conduit'];
+  const selectCore = (idx: number): void => {
+    selectedCore = idx;
+    const core = PRISM_CORES[idx]!;
+    const detail = getEl('core-detail');
+    detail.style.setProperty('--cc', core.color);
+    detail.innerHTML = `<b>${core.name}</b><span>${core.loadout}</span><br>${core.bonus}`;
+    Array.from(coreGridEl.children).forEach((b, i) => b.setAttribute('aria-pressed', String(i === idx)));
   };
-  renderCoreCards();
+  PRISM_CORES.forEach((core, idx) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'core-card';
+    btn.style.setProperty('--cc', core.color);
+    btn.setAttribute('aria-label', core.name);
+    btn.innerHTML = coreIcon(idx) + coreLabels[idx];
+    btn.onclick = () => {
+      ensureAudio();
+      audio.playUiSelect();
+      selectCore(idx);
+      try { window.localStorage.setItem(CORE_STORAGE_KEY, String(idx)); } catch { /* private browsing */ }
+    };
+    coreGridEl.appendChild(btn);
+  });
+  selectCore(selectedCore);
+
 
   const syncGhostsIntoWasm = (targetGame: Game): void => {
     targetGame.clear_ghost_profiles();
@@ -510,6 +519,8 @@ async function main(): Promise<void> {
   // Restore saved preferences.
   let numbersEnabled = true;
   try {
+    if (localStorage.getItem('prism.musicMuted') === '1') audio.toggleMusic();
+    if (localStorage.getItem('prism.sfxMuted') === '1') audio.toggleSfx();
     const savedQ = window.localStorage.getItem(QUALITY_STORAGE_KEY);
     if (savedQ === 'high' || savedQ === 'balanced' || savedQ === 'reduced') renderer.setQuality(savedQ);
     numbersEnabled = window.localStorage.getItem(NUMBERS_STORAGE_KEY) !== '0';
@@ -525,6 +536,7 @@ async function main(): Promise<void> {
     sysMusicBtn.textContent = musicMuted ? 'MUSIC: OFF' : 'MUSIC: ON';
     btnToggleFx.textContent = `FX: ${renderer.getQuality().toUpperCase()}`;
     btnToggleNumbers.textContent = numbersEnabled ? 'NUMBERS: ON' : 'NUMBERS: OFF';
+    syncLobbySettings();
   };
   syncSettingsButtons();
 
@@ -555,23 +567,79 @@ async function main(): Promise<void> {
   };
   applySize();
 
-  const daily = getDailySeedInfo();
-  btnDaily.textContent = `DAILY · ${daily.dateLabel}`;
+  let daily = getDailySeedInfo();
   const urlParams = new URLSearchParams(window.location.search);
   const urlSeedRaw = urlParams.get('seed');
   const urlSeed = urlSeedRaw && /^\d+$/.test(urlSeedRaw) ? (Number(urlSeedRaw) >>> 0) : null;
   const autoStart = urlParams.get('autostart') === '1' || urlSeed !== null;
 
+  const drawStars = starfield();
+  const dialog = setupDialogs((panel) => {
+    panel.innerHTML = '';
+    for (const rush of [true, false]) {
+      const runs = readStoredRuns(rush);
+      const header = document.createElement('h3');
+      header.textContent = rush ? 'Rift Rush' : 'Classic & Daily';
+      panel.append(header);
+      if (!runs.length) {
+        panel.insertAdjacentHTML('beforeend', '<p>Finish a run to record your score here.</p>');
+      }
+      runs.forEach((r, i) => {
+        const row = document.createElement('div');
+        row.className = 'record-line';
+        const info = rush ? `${r.links ?? 0} links` : r.daily ? 'Daily' : 'Classic';
+        row.textContent = `${i + 1}.  ${formatTime(r.timeSeconds)}  ·  ${info}  ·  Rank ${r.peakRank}`;
+        const pts = document.createElement('strong');
+        pts.textContent = r.score.toLocaleString() + ' pts';
+        row.append(pts);
+        if (r.seed !== undefined) {
+          const retry = document.createElement('button');
+          retry.textContent = 'Retry';
+          retry.title = `Replay seed #${r.seed} in ${rush ? 'Rift Rush' : 'Classic'}`;
+          retry.onclick = () => {
+            dialog.close();
+            if (r.core !== undefined) selectCore(r.core);
+            // Previous daily seeds are practice runs, independent of today's Daily.
+            selectMode(rush ? 'rush' : 'classic');
+            startNewRun(r.seed!);
+          };
+          row.append(retry);
+        }
+        panel.append(row);
+      });
+    }
+  });
+  const modeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-mode]'));
+  let mode: Mode = 'rush';
   const updateTitleBestBadge = (): void => {
-    const best = readStoredRuns()[0];
+    const best = readStoredRuns(mode === 'rush')[0];
     titleBestEl.textContent = best
-      ? `★ PERSONAL BEST · ${best.score} PTS · ${formatTime(best.timeSeconds)} · RANK ${best.peakRank} (${best.outcome})`
+      ? `Best ${mode === 'rush' ? 'rush' : '15 min run'} · ${best.score.toLocaleString()} pts · Rank ${best.peakRank}`
       : '';
   };
-  updateTitleBestBadge();
+  const selectMode = (next: Mode): void => {
+    mode = next;
+    if (mode === 'daily') daily = getDailySeedInfo();
+    const entry = MODES[mode];
+    modeButtons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === next)));
+    const detail = mode === 'daily' ? `Shared seed for ${daily.dateLabel} UTC.` : entry.detail;
+    getEl('mode-detail').innerHTML = `<b>${entry.duration}</b>${detail}`;
+    updateTitleBestBadge();
+  };
+  for (const b of modeButtons) {
+    b.onclick = () => {
+      ensureAudio();
+      audio.playUiSelect();
+      selectMode(b.dataset.mode as Mode);
+    };
+  }
+  selectMode(autoStart && urlParams.get('mode') !== 'rush' ? 'classic' : 'rush');
+  btnPlay.disabled = false;
+  btnPlay.querySelector('span')!.textContent = 'Start run';
+
 
   let currentSeed = urlSeed ?? ((Math.random() * 0xffffffff) >>> 0);
-  let isDailyRun = false;
+  let last = performance.now();
   let game = new Game(viewW, viewH, currentSeed);
   let pendingGhostSync = false;
   ghostNet.setActiveGhostProvider(() => game.active_ghost_id());
@@ -583,10 +651,6 @@ async function main(): Promise<void> {
   let hitStopTimer = 0;
   let lastRunTelemetryText = '';
 
-  const attractCircles = new Float32Array(CIRCLE_STRIDE_FLOATS * 16);
-  const attractBeams = new Float32Array(BEAM_AUGMENTED_STRIDE * 6);
-
-  // Zero-copy WASM views.
   let circlesPtr = -1;
   let circlesLen = 0;
   let circlesView: Float32Array = new Float32Array(0);
@@ -600,16 +664,11 @@ async function main(): Promise<void> {
   let aimTargetsLen = 0;
   let aimTargetsView: Float32Array = new Float32Array(0);
 
-  interface BeamEntry { birth: number; duration: number }
-  const beamBirthTimes = new Map<string, BeamEntry>();
-  let augBeamBuf = new Float32Array(0);
-
   const resetWasmViews = (): void => {
     circlesPtr = -1; circlesLen = 0; circlesView = new Float32Array(0);
     beamsPtr = -1; beamsLen = 0; beamsView = new Float32Array(0);
     popupsPtr = -1; popupsLen = 0; popupsView = new Float32Array(0);
     aimTargetsPtr = -1; aimTargetsLen = 0; aimTargetsView = new Float32Array(0);
-    beamBirthTimes.clear();
   };
 
   const refreshBuffers = (): void => {
@@ -684,20 +743,26 @@ async function main(): Promise<void> {
   };
 
   const syncCursorVisibility = (): void => {
-    const hide = isStarted && !isPaused && !modalShown && !deathShown && input.isMouseAiming();
+    const inactive = !isStarted || isPaused || modalShown || deathShown;
+    if (sysBarEl.inert !== inactive) sysBarEl.inert = inactive;
+    const hide = !inactive && input.isMouseAiming();
     document.body.classList.toggle('aim-cursor-hidden', hide);
   };
 
-  const startNewRun = (seed: number, dailyMode: boolean): void => {
-    ensureAudio();
-    audio.playUiSelect();
+  const startNewRun = (seed: number): void => {
+    if (!autoStart || navigator.userActivation?.hasBeenActive) { ensureAudio(); audio.playUiSelect(); }
     playerCallsign = saveCallsign(callsignInputEl.value);
     callsignInputEl.value = playerCallsign;
     currentSeed = seed >>> 0;
-    isDailyRun = dailyMode;
     game.free();
     game = new Game(viewW, viewH, currentSeed);
     game.set_prism_core(selectedCore);
+    if (mode === 'rush') { game.enable_rush(); rifts.reset(); }
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    hudEl.classList.toggle('rush', game.is_rush());
+    bossHudEl.classList.remove('shown');
+    endlessBadgeEl.classList.remove('shown');
+    getEl('rift-guide').hidden = !game.is_rush();
     pendingGhostSync = false;
     syncGhostsIntoWasm(game);
     resetWasmViews();
@@ -709,6 +774,7 @@ async function main(): Promise<void> {
     modalShown = false;
     deathShown = false;
     hitStopTimer = 0;
+    sysBarEl.inert = false;
     titleScreenEl.classList.remove('shown');
     pauseMenuEl.classList.remove('shown');
     levelupEl.classList.remove('shown');
@@ -716,29 +782,45 @@ async function main(): Promise<void> {
     hudEl.classList.remove('hidden');
     aimHudEl.classList.add('shown');
     audio.duck(false);
-    const coreName = PRISM_CORES[selectedCore]?.name ?? 'SNIPER LENS';
-    sysBarMidEl.textContent = dailyMode
-      ? `DAILY ${daily.dateLabel} · ${coreName} · SEED #${currentSeed}`
-      : `${coreName} · ${playerCallsign} · SEED #${currentSeed}`;
-    overlay.announce(
-      dailyMode ? `DAILY · ${coreName}` : `${coreName} ENGAGED`,
-      PRISM_CORES[selectedCore]?.color ?? '#7df4ff',
-      'COUNTER-SNIPE PINK GHOSTS · CHARGE RMB DEAD-EYE OVERDRIVE',
-    );
+    const coreName = PRISM_CORES[selectedCore]!.name;
+    sysBarLeftEl.textContent = MODES[mode].name;
+    if (!game.is_rush()) {
+      overlay.announce(
+        mode === 'daily' ? `DAILY · ${coreName}` : coreName,
+        PRISM_CORES[selectedCore]?.color ?? '#7df4ff',
+        'AUTO-FIRE ON · COLLECT DIAMONDS TO LEVEL UP',
+      );
+    }
     last = performance.now();
   };
 
-  if (autoStart) {
-    game.set_prism_core(selectedCore);
-    syncGhostsIntoWasm(game);
-    titleScreenEl.classList.remove('shown');
-    hudEl.classList.remove('hidden');
-    aimHudEl.classList.add('shown');
-    sysBarMidEl.textContent = `${PRISM_CORES[selectedCore]?.name ?? 'SNIPER LENS'} · SEED #${currentSeed}`;
-  }
+  const launch = (): void => {
+    if (mode === 'daily') daily = getDailySeedInfo();
+    const seed = mode === 'daily' ? daily.seed : ((Math.random() * 0xffffffff) >>> 0);
+    startNewRun(seed);
+  };
+  btnPlay.addEventListener('click', launch);
 
-  btnPlay.addEventListener('click', () => startNewRun((Math.random() * 0xffffffff) >>> 0, false));
-  btnDaily.addEventListener('click', () => startNewRun(daily.seed, true));
+  const returnToLobby = (): void => {
+    isStarted = isPaused = modalShown = deathShown = false;
+    for (const layer of [pauseMenuEl, deathScreenEl, levelupEl]) layer.classList.remove('shown');
+    hudEl.classList.add('hidden');
+    waveClearEl.classList.remove('shown');
+    titleScreenEl.classList.add('shown');
+    audio.stopCombatVoices();
+    updateTitleBestBadge();
+    input.clearKeys();
+    overlay.clear();
+    syncCursorVisibility();
+    audio.duck(false);
+    btnPlay.focus({preventScroll: true});
+  };
+  getEl('pause-home').onclick = returnToLobby;
+  getEl('death-home').onclick = returnToLobby;
+
+  // Use the same initialization path for replay links and menu launches.
+  if (autoStart) startNewRun(currentSeed);
+
 
   // --- Pause Deck + Build Inspector --------------------------------------
 
@@ -774,16 +856,21 @@ async function main(): Promise<void> {
 
     pauseBuildEl.innerHTML =
       `<div style="display:flex;justify-content:space-between;color:#eefaff;margin-bottom:10px">` +
-        `<span>${escapeHtml(PRISM_CORES[game.prism_core()]?.name ?? 'PRISM CORE')} · SEED #${game.seed()}${isDailyRun ? ' (DAILY)' : ''}</span>` +
+        `<span>${MODES[mode].name} · ${escapeHtml(PRISM_CORES[game.prism_core()]?.name ?? 'PRISM CORE')} · #${game.seed()}</span>` +
         `<span>${formatCompact(dps)} DPS · PEAK ×${game.peak_kill_streak()}</span>` +
       `</div>` +
-      shardBars + synLine + evoLine + aimLine;
+      shardBars + synLine + evoLine + aimLine +
+      `<div class="pause-perks">${OPTICAL_PERKS.map((perk, i) =>
+        `<span style="color:${game.optical_stacks() >= [3, 7, 12, 20][i]! ? perk.color : '#8396b8'}">${[3, 7, 12, 20][i]} · ${escapeHtml(perk.name)}</span>`,
+      ).join('')}</div>`;
   };
 
   const togglePause = (): void => {
     if (!isStarted || deathShown || modalShown) return;
     isPaused = !isPaused;
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     if (isPaused) {
+      audio.stopCombatVoices();
       renderPauseBuild();
       pauseMenuEl.classList.add('shown');
       audio.duck(true);
@@ -796,20 +883,29 @@ async function main(): Promise<void> {
     syncCursorVisibility();
   };
 
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && !isPaused) togglePause();
+  });
   btnResume.addEventListener('click', togglePause);
   sysPauseBtn.addEventListener('click', togglePause);
-  btnRestartPause.addEventListener('click', () => startNewRun((Math.random() * 0xffffffff) >>> 0, false));
+  btnRestartPause.addEventListener('click', launch);
 
   const handleToggleSfx = (): void => {
     ensureAudio();
-    audio.toggleSfx();
+    const muted = audio.toggleSfx();
+    try { localStorage.setItem('prism.sfxMuted', muted ? '1' : '0'); } catch { /* private browsing */ }
     syncSettingsButtons();
   };
   const handleToggleMusic = (): void => {
     ensureAudio();
-    audio.toggleMusic();
+    const muted = audio.toggleMusic();
+    if (muted) sysBarLeftEl.textContent = MODES[mode].name;
+    try { localStorage.setItem('prism.musicMuted', muted ? '1' : '0'); } catch { /* private browsing */ }
     syncSettingsButtons();
   };
+  for (const btn of [sysMuteBtn, sysMusicBtn, ...modeButtons, ...coreGridEl.querySelectorAll('button')]) {
+    btn.addEventListener('click', e => { if (e.detail > 0) btn.blur(); });
+  }
   btnToggleSound.addEventListener('click', handleToggleSfx);
   sysMuteBtn.addEventListener('click', handleToggleSfx);
   btnToggleMusic.addEventListener('click', handleToggleMusic);
@@ -833,6 +929,7 @@ async function main(): Promise<void> {
   window.addEventListener('resize', () => {
     applySize();
     if (game) game.resize(viewW, viewH);
+    lastDashDistPx = lastKills = -1;
   });
 
   statusEl.textContent = 'prism';
@@ -850,7 +947,7 @@ async function main(): Promise<void> {
       if (a !== shardIdx && b !== shardIdx) continue;
       const partner = a === shardIdx ? b : a;
       const partnerLvl = game.inventory_level(partner);
-      if (partnerLvl >= 3 && nextLevel === 3) {
+      if (partnerLvl >= 3 && nextLevel >= 3 && game.inventory_level(shardIdx) < 3) {
         return { text: `⚡ UNLOCKS ${synName} NOW!`, ready: true };
       }
       if (partnerLvl > 0 && partnerLvl < 3) {
@@ -865,6 +962,7 @@ async function main(): Promise<void> {
   };
 
   const attachHoloTilt = (card: HTMLButtonElement): void => {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     card.addEventListener('mousemove', (e) => {
       const rect = card.getBoundingClientRect();
       const px = (e.clientX - rect.left) / rect.width;
@@ -993,7 +1091,7 @@ async function main(): Promise<void> {
       });
       card.addEventListener('click', () => {
         audio.playUiSelect();
-        game.select_shard(slot);
+        takeDraft(slot);
       });
       levelupCardsEl.appendChild(card);
     }
@@ -1003,7 +1101,7 @@ async function main(): Promise<void> {
     rerollBtn.className = 'prism-btn ghost';
     rerollBtn.type = 'button';
     rerollBtn.disabled = charges === 0;
-    rerollBtn.textContent = `REROLL [R / Y]  ×${charges}`;
+    rerollBtn.textContent = input.usingTouch() ? `Reroll ×${charges}` : `REROLL [R / Y]  ×${charges}`;
     rerollBtn.addEventListener('click', () => {
       audio.playUiSelect();
       game.reroll_level_up();
@@ -1014,17 +1112,27 @@ async function main(): Promise<void> {
     const skipBtn = document.createElement('button');
     skipBtn.className = 'prism-btn ghost';
     skipBtn.type = 'button';
-    skipBtn.textContent = 'SKIP [X / B]  +6 HULL';
+    skipBtn.textContent = input.usingTouch() ? 'Skip +6 hull' : 'SKIP [X / B]  +6 HULL';
     skipBtn.addEventListener('click', () => {
       audio.playUiSelect();
-      game.skip_level_up();
+      takeDraft(null);
     });
     levelupFooterEl.appendChild(skipBtn);
 
     updateModalFocusVisual();
   };
 
+  // One reward can open the next draft synchronously. Rebuild all three
+  // cards before accepting another input, including a queued relic chest.
+  const takeDraft = (slot: number | null): void => {
+    if (slot === null) game.skip_level_up();
+    else game.select_shard(slot);
+    if (game.is_leveling_up()) renderLevelUpCards();
+    else hideLevelUpModal();
+  };
+
   const showLevelUpModal = (): void => {
+    audio.stopCombatVoices();
     input.clearKeys();
     levelupRankEl.textContent = 'RANK ' + game.rank();
     renderLevelUpCards();
@@ -1049,7 +1157,7 @@ async function main(): Promise<void> {
     if (victory) {
       deathTitleEl.textContent = 'VICTORY';
       deathTitleEl.classList.add('victory-title');
-      btnContinueEndless.classList.add('shown');
+      btnContinueEndless.classList.toggle('shown', !game.is_rush());
     } else {
       deathTitleEl.textContent = game.is_endless() ? 'ENDLESS FALL' : 'SHATTERED';
       deathTitleEl.classList.remove('victory-title');
@@ -1083,7 +1191,9 @@ async function main(): Promise<void> {
       savedAt: new Date().toISOString(),
       outcome: victory ? 'VICTORY' : 'DEATH',
       seed: game.seed(),
-      daily: isDailyRun,
+      daily: mode === 'daily',
+      links: game.is_rush() ? game.rush_links() : undefined,
+      core: game.prism_core(),
       deathCause,
       score: game.score(),
       timeSeconds: Math.floor(t),
@@ -1108,7 +1218,7 @@ async function main(): Promise<void> {
       evolutions: activeEvolutions,
       topShards: ownedShards.slice(0, 5).map(({ name, level }) => ({ name, level })),
     };
-    const { runs, isNewBest } = saveRunSummary(summary);
+    const { runs, isNewBest, storageOk } = saveRunSummary(summary);
     updateTitleBestBadge();
 
     const spectrumBarsHtml = ownedShards.length > 0
@@ -1137,8 +1247,9 @@ async function main(): Promise<void> {
       `<div>` +
         `<div class="recap-section-title">OPTICAL BUILD SPECTRUM</div>` +
         spectrumBarsHtml + synRibbon + evoRibbon +
-        `<div class="recap-section-title" style="margin-top:14px">RANK VELOCITY (0:00 → ${timeStr})</div>` +
-        buildRankSparklineSvg(game, t / 60) +
+        (game.is_rush()
+          ? `<div class="recap-section-title" style="margin-top:14px">RIFT ROUTES · ${game.rush_links()} / 15 LINKED</div>` + rifts.recap()
+          : `<div class="recap-section-title" style="margin-top:14px">RANK OVER TIME · ${timeStr}</div>` + buildRankSparklineSvg(game, t / 60)) +
       `</div>`;
 
     const coreName = PRISM_CORES[game.prism_core()]?.name ?? 'SNIPER LENS';
@@ -1147,32 +1258,34 @@ async function main(): Promise<void> {
     const obelisksCap = game.obelisks_captured();
     const overclocks = game.overclock_count();
 
+    const rush = game.is_rush();
     const rightCol =
       `<div>` +
-        `<div class="recap-section-title">RUN DOSSIER · ${escapeHtml(coreName)} · #${game.seed()}</div>` +
+        `<div class="recap-section-title">${MODES[mode].name} · ${escapeHtml(coreName)} · #${game.seed()}</div>` +
         `<div class="dossier-row"><span class="dossier-label">SURVIVAL TIME</span><span class="dossier-val">${timeStr} (RANK ${game.rank()})</span></div>` +
         `<div class="dossier-row"><span class="dossier-label">HOSTILES SHATTERED</span><span class="dossier-val">${game.kills_total()} (PEAK ×${peakStreak})</span></div>` +
         `<div class="dossier-row"><span class="dossier-label">AVERAGE DPS</span><span class="dossier-val">${formatCompact(avgDps)} / s</span></div>` +
-        `<div class="dossier-row"><span class="dossier-label">BOSSES / OBELISKS</span><span class="dossier-val">${bossKills} BOSS · ${obelisksCap} OBELISK${overclocks > 0 ? ` · ${overclocks} OC` : ''}</span></div>` +
+        `<div class="dossier-row"><span class="dossier-label">BOSSES / ${rush ? 'LINKS' : 'OBELISKS'}</span><span class="dossier-val">${bossKills} BOSS · ${rush ? `${game.rush_links()} / 15 LINKS` : `${obelisksCap} OBELISK`}${overclocks > 0 ? ` · ${overclocks} OC` : ''}</span></div>` +
         `<div class="dossier-row"><span class="dossier-label">GHOST DUELS / STACKS</span><span class="dossier-val" style="color:#ff8df2">${duelsWon} WON · ${opticalStacks} OPTICAL (+${game.optical_damage_bonus_pct()}% DMG) · SURGE T${game.surge_peak_tier()}</span></div>` +
         `<div class="dossier-row"><span class="dossier-label">HULL DMG / SHIELD</span><span class="dossier-val">${dmgTaken} / ${barrierAbs}</span></div>` +
         (aimShots > 0 || game.aim_drills_completed() > 0
           ? `<div class="dossier-row"><span class="dossier-label">AIM MASTERY</span><span class="dossier-val" style="color:#ffd95e">TIER ${game.aim_tier()} · ${aimAcc}% ACC · PEAK ×${game.peak_aim_combo()}</span></div>`
           : '') +
         (deathCause ? `<div class="dossier-row"><span class="dossier-label">FINAL BLOW</span><span class="dossier-val" style="color:#ff6b8b">${escapeHtml(deathCause)}</span></div>` : '') +
-        `<div class="best-run-panel"><div class="recap-section-title" style="margin-bottom:4px">${isNewBest ? '★ NEW PERSONAL BEST' : 'LEADERBOARD'}</div>${lbHtml}</div>` +
+        `<div class="best-run-panel"><div class="recap-section-title" style="margin-bottom:4px">${!storageOk ? 'SCORE NOT SAVED' : isNewBest ? '★ NEW PERSONAL BEST' : rush ? 'RIFT RUSH RECORDS' : '15 MIN RECORDS'}</div>${lbHtml}</div>` +
       `</div>`;
 
     deathStatsEl.innerHTML = leftCol + rightCol;
     deathScreenEl.classList.add('shown');
     deathShown = true;
+    audio.stopCombatVoices();
     btnCopyTelemetry.textContent = 'COPY TELEMETRY';
     syncCursorVisibility();
     if (victory) audio.playVictory();
     else audio.playDeath();
 
     // Publish this run's Ghost Sniper profile to the live Cloudflare Ghost Roster!
-    if (game.rank() >= 2 || game.score() >= 150) {
+    if (!rush && (game.rank() >= 2 || game.score() >= 150)) {
       const topShardStr = ownedShards[0] ? `${ownedShards[0].name} ${ownedShards[0].level}` : coreName;
       const inferredStyle = game.aim_drills_completed() >= 3 ? 2 : game.aim_tier() >= 3 ? 1 : 0;
       void ghostNet.submitRunGhost({
@@ -1200,9 +1313,9 @@ async function main(): Promise<void> {
 
     const shardText = ownedShards.map((s) => `${s.name} L${s.level}`).join(', ');
     lastRunTelemetryText =
-      `PRISM 2.0 ${victory ? 'VICTORY' : 'RUN'} | ${playerCallsign} (${coreName}) | Seed #${game.seed()}${isDailyRun ? ` (Daily ${daily.dateLabel})` : ''}\n` +
+      `PRISM ${MODES[mode].name} ${victory ? 'VICTORY' : 'RUN'} | ${playerCallsign} (${coreName}) | Seed #${game.seed()}${mode === 'daily' ? ` (Daily ${daily.dateLabel})` : ''}\n` +
       `Score: ${game.score()} | Time: ${timeStr} | Rank: ${game.rank()} | Kills: ${game.kills_total()} (Peak ×${peakStreak})\n` +
-      `Avg DPS: ${Math.round(avgDps)} | Bosses: ${bossKills} | Obelisks: ${obelisksCap} | Ghost Duels: ${duelsWon} (${opticalStacks} Optical Stacks)\n` +
+      `Avg DPS: ${Math.round(avgDps)} | Bosses: ${bossKills} | ${rush ? `Links: ${game.rush_links()}` : `Obelisks: ${obelisksCap}`} | Ghost Duels: ${duelsWon} (${opticalStacks} Optical Stacks)\n` +
       `Aim Tier: ${game.aim_tier()} (${aimAcc}% acc, Peak ×${game.peak_aim_combo()}) | Shards: ${shardText || 'none'}`;
   };
 
@@ -1215,11 +1328,11 @@ async function main(): Promise<void> {
 
   const doRestart = (): void => {
     if (!deathShown) return;
-    startNewRun((Math.random() * 0xffffffff) >>> 0, false);
+    launch();
   };
 
   btnContinueEndless.addEventListener('click', () => {
-    if (!deathShown || !game.is_victory()) return;
+    if (!deathShown || !game.is_victory() || game.is_rush()) return;
     ensureAudio();
     audio.playUiSelect();
     game.continue_endless();
@@ -1245,7 +1358,9 @@ async function main(): Promise<void> {
   deathRestartEl.addEventListener('click', doRestart);
 
   window.addEventListener('keydown', (e) => {
+    if (dialog.open) return;
     const targetEl = e.target as HTMLElement | null;
+    if (targetEl instanceof HTMLButtonElement && (e.key === ' ' || e.key === 'Enter')) return;
     if (targetEl && (targetEl.tagName === 'INPUT' || targetEl.tagName === 'TEXTAREA')) {
       if (e.key === 'Enter') {
         targetEl.blur();
@@ -1253,8 +1368,12 @@ async function main(): Promise<void> {
       return;
     }
     if (!isStarted) {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        const idx = (selectedCore + (e.key === 'ArrowLeft' ? 3 : 1)) % 4;
+        (coreGridEl.children[idx] as HTMLButtonElement).click();
+      }
       if (e.key === 'Enter' || e.key === ' ') {
-        startNewRun((Math.random() * 0xffffffff) >>> 0, false);
+        launch();
         e.preventDefault();
       }
       return;
@@ -1265,14 +1384,15 @@ async function main(): Promise<void> {
       return;
     }
     if (modalShown) {
+      if (e.repeat) return;
       const n = parseInt(e.key, 10);
       if (n >= 1 && n <= 3) {
         audio.playUiSelect();
-        game.select_shard(n - 1);
+        takeDraft(n - 1);
         e.preventDefault();
       } else if (e.key === 'x' || e.key === 'X') {
         audio.playUiSelect();
-        game.skip_level_up();
+        takeDraft(null);
         e.preventDefault();
       } else if (e.key === 'r' || e.key === 'R') {
         if (game.reroll_charges() > 0) {
@@ -1292,28 +1412,41 @@ async function main(): Promise<void> {
 
   // --- Main RAF Loop -----------------------------------------------------
 
-  let last = performance.now();
   let fpsLast = last;
   let fpsFrames = 0;
   let lastGamepadShown = false;
+  const titleKeys = getEl('title-keys');
+  const keyboardHints = titleKeys.innerHTML;
 
   const frame = (now: number): void => {
-    const rawDt = Math.min((now - last) / 1000, 1 / 30);
+    const rawDt = Math.max(0, Math.min((now - last) / 1000, 1 / 30));
     last = now;
 
-    input.pollGamepad(modalShown, rawDt);
+    input.setPlaying(isStarted && !isPaused && !modalShown && !deathShown);
+    input.pollGamepad(modalShown || !isStarted || deathShown, rawDt);
     const padNow = input.hasGamepad();
     if (padNow !== lastGamepadShown) {
-      sysUplinkEl.textContent = padNow ? '● TWIN-STICK PAD' : '● ONLINE';
+      titleKeys.innerHTML = padNow
+        ? '<span><kbd>D-pad</kbd> Core</span><span><kbd>Y</kbd> Mode</span><span><kbd>A</kbd> Start</span>'
+        : keyboardHints;
       lastGamepadShown = padNow;
     }
     if (input.consumePause()) {
-      if (!isStarted) startNewRun((Math.random() * 0xffffffff) >>> 0, false);
+      if (!isStarted && !dialog.open) launch();
       else togglePause();
     }
 
-    // Interactive mouse-reactive spinning crystal globe on Title Screen!
+    // Keep the soundtrack alive without running the combat renderer behind the menu.
     if (!isStarted) {
+      drawStars(now, input.peekAimOffset());
+      const action = input.consumeModalAction();
+      if (!dialog.open && action) {
+        if (action === 'next' || action === 'prev') {
+          (coreGridEl.children[(selectedCore + (action === 'next' ? 1 : 3)) % 4] as HTMLButtonElement).click();
+        } else if (action === 'reroll') {
+          modeButtons[(modeButtons.findIndex(b => b.dataset.mode === mode) + 1) % 3]!.click();
+        } else if (action === 'confirm') launch();
+      }
       audio.updateMusicState({
         isTitle: true,
         energy: 0.1,
@@ -1330,61 +1463,17 @@ async function main(): Promise<void> {
         obeliskProgress: 0,
         lowHp: 0,
       });
-      const t = now / 1000;
-      const camX = t * 44;
-      const camY = Math.sin(t * 0.22) * 170;
-      // Place hero crystal right-of-center so it balances the left editorial title column!
-      const anchorX = camX + Math.min(230, viewW * 0.20);
-      const anchorY = camY;
-      const [mx, my] = input.peekAimOffset();
-      const mouseAngle = Math.atan2(my, mx - Math.min(230, viewW * 0.20));
-
-      let cIdx = 0;
-      const putCircle = (
-        x: number, y: number, r: number,
-        cr: number, cg: number, cb: number, ca: number, glow: number, shape: number,
-      ): void => {
-        const o = cIdx * CIRCLE_STRIDE_FLOATS;
-        attractCircles[o] = x; attractCircles[o + 1] = y; attractCircles[o + 2] = r;
-        attractCircles[o + 3] = cr; attractCircles[o + 4] = cg; attractCircles[o + 5] = cb;
-        attractCircles[o + 6] = ca; attractCircles[o + 7] = glow; attractCircles[o + 8] = shape;
-        cIdx++;
-      };
-
-      putCircle(anchorX, anchorY, 82, 0.35, 0.85, 1.0, 0.38, 1.6, 4.0);
-      putCircle(anchorX, anchorY, 34, 0.72, 0.96, 1.0, 0.98, 1.6, 5.0);
-      for (let i = 0; i < 6; i++) {
-        // Subtle mouse-reactive refraction fan!
-        const a = t * 0.42 + mouseAngle * 0.35 + (i * Math.PI * 2) / 6;
-        const ox = anchorX + Math.cos(a) * 145;
-        const oy = anchorY + Math.sin(a) * 145;
-        const hue = i / 6;
-        const cr = 0.5 + 0.5 * Math.cos(hue * Math.PI * 2);
-        const cg = 0.5 + 0.5 * Math.cos(hue * Math.PI * 2 + 2.094);
-        const cb = 0.5 + 0.5 * Math.cos(hue * Math.PI * 2 + 4.189);
-        putCircle(ox, oy, 12, cr, cg, cb, 0.92, 2.0, 1.0);
-
-        const bo = i * BEAM_AUGMENTED_STRIDE;
-        attractBeams[bo] = anchorX; attractBeams[bo + 1] = anchorY;
-        attractBeams[bo + 2] = anchorX + Math.cos(a) * 440;
-        attractBeams[bo + 3] = anchorY + Math.sin(a) * 440;
-        attractBeams[bo + 4] = 2.2;
-        attractBeams[bo + 5] = cr; attractBeams[bo + 6] = cg; attractBeams[bo + 7] = cb;
-        attractBeams[bo + 8] = 0.62; attractBeams[bo + 9] = 2.0; attractBeams[bo + 10] = 1.0;
-      }
-
-      renderer.render(
-        pixelW, pixelH, viewW, viewH,
-        [camX, camY],
-        attractCircles, cIdx,
-        attractBeams, 6,
-        [0, 0], t, game.arena_radius(),
-        { intensity: 0.45, screenFlash: 0, damageFlash: 0, lowHp: 0, bossMood: 0 },
-      );
       requestAnimationFrame(frame);
       return;
     }
 
+    if (deathShown) {
+      const action = input.consumeModalAction();
+      if (action === 'confirm') doRestart();
+      if (action === 'skip') returnToLobby();
+      requestAnimationFrame(frame);
+      return;
+    }
     if (isPaused) {
       requestAnimationFrame(frame);
       return;
@@ -1403,17 +1492,21 @@ async function main(): Promise<void> {
         updateModalFocusVisual();
       } else if (act === 'confirm') {
         audio.playUiSelect();
-        game.select_shard(modalFocusIdx);
+        takeDraft(modalFocusIdx);
       } else if (act === 'reroll' && game.reroll_charges() > 0) {
         audio.playUiSelect();
         game.reroll_level_up();
         renderLevelUpCards();
       } else if (act === 'skip') {
         audio.playUiSelect();
-        game.skip_level_up();
+        takeDraft(null);
       }
     }
 
+    if (modalShown) {
+      requestAnimationFrame(frame);
+      return;
+    }
     syncCursorVisibility();
 
     // Presentation-side hit-stop micro slow-mo.
@@ -1439,7 +1532,7 @@ async function main(): Promise<void> {
     game.set_input(ix, iy);
     game.set_dash_input(dashPressed);
     game.set_overdrive_input(overdrivePressed);
-    game.set_aim_input(aim.offsetX, aim.offsetY, aim.active, aim.clicked && !modalShown && !deathShown, aim.held && !modalShown && !deathShown);
+    game.set_aim_input(aim.offsetX, aim.offsetY, aim.active || input.usingTouch(), aim.clicked && !modalShown && !deathShown, aim.held && !modalShown && !deathShown);
     game.update(simDt);
     // Refresh WASM typed-array views immediately after update() so aimTargetsView
     // and all render buffers reflect any Vec reallocation or memory growth.
@@ -1453,6 +1546,7 @@ async function main(): Promise<void> {
     const intensity = Math.min(1.0, totalShardLevels / 40.0);
     const bossActive = game.boss_active();
     const eventBits = game.audio_event_bits();
+    if (game.is_rush()) rifts.update(game, eventBits, input.usingTouch(), padNow);
     const activeBits = game.active_synergy_bits();
     const activeEvoBits = game.active_evolution_bits();
     const streak = game.kill_streak();
@@ -1461,7 +1555,6 @@ async function main(): Promise<void> {
     const aimCombo = game.aim_combo();
     const opticalStacks = game.optical_stacks();
     const opticalDmgPct = game.optical_damage_bonus_pct();
-    const opticalCritPct = game.optical_crit_bonus_pct();
     const opticalPerkBits = game.optical_perk_bits();
     const focusMult = game.focus_multiplier();
     const overdriveCharge = game.overdrive_charge();
@@ -1561,11 +1654,9 @@ async function main(): Promise<void> {
     } else if (activeGhostId < 0) {
       lastGhostAlertId = -1;
     }
-    if (eventBits & AUDIO_DEADEYE_START) {
-      overlay.announce('PRISMATIC DEAD-EYE', '#ffe875', 'SWEEP CURSOR TO PAINT UP TO 6 ORBITAL RAIL LOCKS');
-    }
+
     if (eventBits & AUDIO_OBELISK_CAPTURE) {
-      overlay.announce('PRISM OBELISK CAPTURED', '#ffe875', 'RELIC CHEST DROPPED · +2 LEVELS + FULL HEAL');
+      overlay.announce('RELIC CHEST', '#ffe875', '+2 SHARD LEVELS · FULL HEAL');
     }
     if (eventBits & AUDIO_BOSS_SPAWN) {
       overlay.announce(`WARNING · ${BOSS_NAMES[game.boss_kind_index()] ?? 'ANCIENT PRISM'}`, '#ffad5c', 'CLICK GLOWING WEAKPOINTS TO SHATTER BOSS ARMOR');
@@ -1574,7 +1665,7 @@ async function main(): Promise<void> {
     if (eventBits & AUDIO_STREAK_MILESTONE) overlay.announce(`×${streak} KILL STREAK`, streak >= 100 ? '#ff8df2' : '#ffd95e');
 
     if (duelsWon > lastDuelsWon) {
-      ghostNet.reportDuelWins(duelsWon - lastDuelsWon);
+      if (!game.is_rush()) ghostNet.reportDuelWins(duelsWon - lastDuelsWon);
       lastDuelsWon = duelsWon;
     }
 
@@ -1610,42 +1701,23 @@ async function main(): Promise<void> {
     dashFillEl.style.width = ((1 - dashPct) * 100) + '%';
     waveClearEl.classList.toggle('shown', game.wave_clear_timer() > 0);
 
-    const isLeveling = game.is_leveling_up();
+    const isLeveling = !deathShown && game.is_leveling_up();
     if (isLeveling && !modalShown) showLevelUpModal();
     if (!isLeveling && modalShown) hideLevelUpModal();
 
-    // Update live Optical Mastery / Resonance Surge Power-Up / Dead-Eye HUD panel.
-    if (aim.active || activeGhostId >= 0 || opticalStacks > 0 || surgeTier > 0 || overdriveCharge > 0 || deadeyeActive) {
-      aimHudEl.classList.add('shown');
+    // Live focus, Surge, and Dead-Eye readouts.
+    {
       aimHudEl.classList.toggle('ghost-alert', activeGhostId >= 0);
       aimHudEl.classList.toggle('deadeye-ready', overdriveCharge >= 1.0 || deadeyeActive);
       aimTierValEl.textContent = `FOCUS ×${focusMult.toFixed(1)}`;
-      aimComboValEl.textContent = `DUELS ${duelsWon} · T${game.aim_tier()}`;
-      aimStacksValEl.textContent = `OPTICAL ${opticalStacks} · +${opticalDmgPct}% DMG · ${opticalCritPct}% CRIT`;
-      for (let i = 0; i < 4; i++) {
-        perkPipEls[i]!.classList.toggle('unlocked', ((opticalPerkBits >>> i) & 1) === 1);
-      }
-
+      aimComboValEl.textContent = `DUELS ${duelsWon} · ◆ ${opticalStacks}`;
       // Live Build-Scaling Resonance Surge Power-Up readout!
       surgeWrapEl.className = surgeTier > 0 ? `tier-${surgeTier}` : '';
       surgeFillEl.style.width = `${Math.round(surgeEnergyPct * 100)}%`;
-      if (surgeTier === 0) {
-        surgeLabelEl.textContent = '⚡ SURGE · SNIPE TO IGNITE';
-        surgeTierBadgeEl.textContent = 'READY';
-        surgeStatsEl.textContent = 'HIT TARGETS → BUILD-SCALED POWER-UP';
-      } else {
-        const tierNames = ['', 'FOCUSED', 'AMPLIFIED', 'SUPERCHARGED', 'HYPER-PRISM'];
-        const romans = ['', 'I', 'II', 'III', 'IV'];
-        surgeLabelEl.textContent = `⚡ SURGE ${romans[surgeTier]} · ${tierNames[surgeTier]}`;
+      if (surgeTier > 0) {
+        const tierNames = ['', 'I · FOCUSED', 'II · AMPLIFIED', 'III · SUPERCHARGED', 'IV · HYPER-PRISM'];
+        surgeLabelEl.textContent = `⚡ SURGE ${tierNames[surgeTier]}`;
         surgeTierBadgeEl.textContent = `${Math.round(surgeEnergyPct * 100)}%`;
-        const extras: string[] = [];
-        if (game.inventory_level(7) > 0) extras.push(`HALO ${(1 + surgeTier * 0.35).toFixed(1)}×`);
-        if (game.inventory_level(20) > 0) extras.push(`ARC +${surgeTier}`);
-        if (game.inventory_level(21) > 0 && surgeTier >= 3) extras.push('MINES');
-        if (game.inventory_level(12) > 0) extras.push('SHIELD+');
-        if (surgeTier >= 3) extras.push('+BEAM');
-        const extraStr = extras.length > 0 ? ` · ${extras.slice(0, 2).join(' · ')}` : '';
-        surgeStatsEl.textContent = `+${surgeDmgPct}% DMG · +${surgeRatePct}% RATE · ${surgeMagMult.toFixed(1)}× VAC${extraStr}`;
       }
 
       const odPct = deadeyeActive ? Math.round(deadeyeTimerPct * 100) : Math.round(overdriveCharge * 100);
@@ -1662,6 +1734,10 @@ async function main(): Promise<void> {
         overdrivePctEl.textContent = `${odPct}%`;
       }
 
+      if (viewW <= 800 || viewH <= 550) {
+        overdriveTextEl.textContent = deadeyeActive ? `Locks ${deadeyeLocks}/6` : 'Dead-Eye';
+        if (surgeTier) surgeLabelEl.textContent = `Surge ${surgeTier}`;
+      }
       const shots = game.aim_shots();
       aimAccValEl.textContent = shots > 0 ? `${Math.round((game.aim_hits() / shots) * 100)}% ACC` : 'READY';
       if (activeGhostId >= 0) {
@@ -1680,7 +1756,7 @@ async function main(): Promise<void> {
     const kills = game.kills_total();
     const score = game.score();
     if (kills !== lastKills || score !== lastScore) {
-      killsEl.textContent = `${kills} KILLS · ${score} PTS`;
+      killsEl.textContent = viewW < 560 ? `${score} PTS` : `${kills} KILLS · ${score} PTS`;
       lastKills = kills; lastScore = score;
     }
     if (streak !== lastStreak) {
@@ -1725,15 +1801,15 @@ async function main(): Promise<void> {
     const dashReady = dashPct === 0;
     const dashDistPx = Math.round(game.dash_distance_px());
     if (dashReady !== lastDashReady || dashDistPx !== lastDashDistPx) {
-      dashStatusEl.textContent = `${dashReady ? 'READY' : 'CHARGING'} · ${dashDistPx}M`;
+      dashStatusEl.textContent = viewW < 560 ? (dashReady ? 'READY' : '…') : `${dashReady ? 'READY' : 'CHARGING'} · ${dashDistPx}M`;
       lastDashReady = dashReady;
       lastDashDistPx = dashDistPx;
     }
 
-    const timerStr = formatTime(game.timer());
+    const timerStr = formatTime(game.is_rush() ? Math.ceil(Math.max(0, 180 - game.timer())) : game.timer());
     if (timerStr !== lastTimerStr) { timerEl.textContent = timerStr; lastTimerStr = timerStr; }
     const wave = game.wave();
-    if (wave !== lastWave) { waveLabelEl.textContent = `WAVE ${wave + 1}`; lastWave = wave; }
+    if (wave !== lastWave) { waveLabelEl.textContent = game.is_rush() ? 'RIFT RUSH' : `WAVE ${wave + 1}`; lastWave = wave; }
     const endlessNow = game.is_endless();
     if (endlessNow !== lastEndless) { endlessBadgeEl.classList.toggle('shown', endlessNow); lastEndless = endlessNow; }
 
@@ -1784,46 +1860,19 @@ async function main(): Promise<void> {
       lastActiveBits = activeBits; lastNearBits = nearBits;
     }
 
-    const beamCount = beamsLen;
-    let renderBeams: Float32Array;
-    if (beamCount > 0) {
-      const needed = beamCount * BEAM_AUGMENTED_STRIDE;
-      if (augBeamBuf.length < needed) augBeamBuf = new Float32Array(needed);
-
-      const keysThisFrame = new Set<string>();
-      for (let i = 0; i < beamCount; i++) {
-        const src = i * BEAM_STRIDE_FLOATS;
-        const dst = i * BEAM_AUGMENTED_STRIDE;
-        for (let j = 0; j < BEAM_STRIDE_FLOATS; j++) augBeamBuf[dst + j] = beamsView[src + j]!;
-        const key = `${Math.round(beamsView[src + 2]! * 0.25)},${Math.round(beamsView[src + 3]! * 0.25)},${Math.round(beamsView[src + 5]! * 8)}`;
-        keysThisFrame.add(key);
-        let entry = beamBirthTimes.get(key);
-        if (!entry) {
-          entry = { birth: now, duration: 24 + Math.random() * 44 };
-          beamBirthTimes.set(key, entry);
-        }
-        augBeamBuf[dst + 10] = Math.min(1.0, (now - entry.birth) / entry.duration);
-      }
-      for (const key of beamBirthTimes.keys()) {
-        if (!keysThisFrame.has(key)) beamBirthTimes.delete(key);
-      }
-      renderBeams = augBeamBuf.subarray(0, needed);
-    } else {
-      renderBeams = beamsView;
-    }
-
     const camX = game.camera_x();
     const camY = game.camera_y();
     const shakeX = game.shake_x();
     const shakeY = game.shake_y();
     const arenaR = game.arena_radius();
+    input.updateTouch(dashPct, overdriveCharge, deadeyeActive, aimTargetsView, camX, camY, arenaR);
     const lowHpFactor = maxHp > 0 ? Math.max(0, (0.30 - hp / maxHp) / 0.30) : 0;
 
     renderer.render(
       pixelW, pixelH, viewW, viewH,
       [camX, camY],
       circlesView, circlesLen,
-      renderBeams, beamCount,
+      beamsView, beamsLen,
       [shakeX, shakeY],
       now / 1000,
       arenaR,
@@ -1832,6 +1881,7 @@ async function main(): Promise<void> {
         screenFlash: game.screen_flash(),
         damageFlash: game.damage_flash(),
         lowHp: lowHpFactor,
+        core: selectedCore,
         bossMood: bossActive ? 1.0 : 0.0,
       },
       [
@@ -1847,6 +1897,7 @@ async function main(): Promise<void> {
       camX, camY, shakeX, shakeY, arenaR,
       bossActive, game.boss_world_x(), game.boss_world_y(), bossLabel,
       {
+        rifts: game.is_rush() ? rifts : undefined,
         active: aim.active && !modalShown && !deathShown,
         offsetX: aim.offsetX,
         offsetY: aim.offsetY,
@@ -1893,5 +1944,8 @@ async function main(): Promise<void> {
 main().catch((err) => {
   console.error(err);
   const s = document.getElementById('status');
-  if (s) s.textContent = 'failed to load — see console';
+  const message = 'Unable to load Prism. Check WebGL 2 support and reload.';
+  if (s) s.textContent = message;
+  const launch = document.getElementById('launch');
+  if (launch) launch.textContent = message;
 });

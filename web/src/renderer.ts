@@ -1,9 +1,9 @@
-// WebGL2 SOTA Optical Renderer for Prism:
-//   Pass 1: Spherical sapphire crystal globe + starfield + caustics → HDR FBO
-//   Pass 2: Instanced SDF faceted geometry + optical plasma beams → HDR FBO (additive)
+// WebGL2 Optical Renderer for Prism:
+//   Pass 1: Parallax starfield + spherical grid → HDR FBO
+//   Pass 2: Additive beams followed by premultiplied faceted geometry → HDR FBO
 //   Pass 3: 4-level Dual Kawase Bloom Pyramid (1/2 → 1/4 → 1/8 → 1/16 → 1/8 → 1/4 → 1/2)
-//   Pass 4: ACES Filmic tone-mapped composite + temporal persistence + combat flashes → screen
-//   Pass 5: Snapshot HDR scene to persistence ping-pong FBO
+//   Pass 4: Optical tone-mapped composite + temporal persistence + combat flashes → screen
+//   Pass 5: Rotate scene and persistence buffers
 //
 // Includes full WebGL context-loss & automatic restoration recovery, plus
 // configurable visual FX intensity ('high' | 'balanced' | 'reduced').
@@ -15,22 +15,21 @@ import {
   CIRCLE_FRAG,
   CIRCLE_VERT,
   COMPOSITE_FRAG,
-  COPY_FRAG,
   FULLSCREEN_VERT,
   GRID_FRAG,
-  GRID_VERT,
   KAWASE_DOWN_FRAG,
   KAWASE_UP_FRAG,
+  NEBULA_FRAG,
 } from './shaders.js';
 
 const CIRCLE_STRIDE_FLOATS = 9;
-const BEAM_STRIDE_FLOATS = 11;
+const BEAM_STRIDE_FLOATS = 10;
 const CIRCLE_STRIDE = CIRCLE_STRIDE_FLOATS * 4;
 const BEAM_STRIDE = BEAM_STRIDE_FLOATS * 4;
 
 const BLOOM_LEVELS = 4;
-// Per-octave upsample weights from coarsest (1/16) up to finest (1/2).
-const BLOOM_UP_WEIGHTS = [0.65, 0.72, 0.78, 0.85];
+// Upsample weights indexed by destination level, from finest to coarsest.
+const BLOOM_UP_WEIGHTS = [0.65, 0.72, 0.78];
 
 export type VisualQuality = 'high' | 'balanced' | 'reduced';
 
@@ -47,6 +46,7 @@ export interface RenderFxParams {
   damageFlash: number;
   lowHp: number;
   bossMood: number;
+  core: number;
 }
 
 export class Renderer {
@@ -62,9 +62,11 @@ export class Renderer {
   private kawaseDownProg!: WebGLProgram;
   private kawaseUpProg!: WebGLProgram;
   private compositeProg!: WebGLProgram;
-  private copyProg!: WebGLProgram;
+  private nebula!: WebGLTexture;
+  private prevNormal: [number, number, number] | null = null;
+  private driftX = 0;
+  private driftY = 0;
 
-  private gridVao!: WebGLVertexArrayObject;
   private circleVao!: WebGLVertexArrayObject;
   private beamVao!: WebGLVertexArrayObject;
   private fsVao!: WebGLVertexArrayObject;
@@ -74,14 +76,14 @@ export class Renderer {
 
   private sceneFbo: FBO | null = null;
   private persistFbo: FBO | null = null;
-  private bloomDownFbos: (FBO | null)[] = new Array(BLOOM_LEVELS).fill(null);
-  private bloomUpFbos: (FBO | null)[] = new Array(BLOOM_LEVELS).fill(null);
+  private bloomFbos: FBO[] = [];
   private fboW = 0;
   private fboH = 0;
 
   // Cached uniform locations.
   private uGridRes!: WebGLUniformLocation | null;
-  private uGridCam!: WebGLUniformLocation | null;
+  private uGridDrift!: WebGLUniformLocation | null;
+  private uGridNebula!: WebGLUniformLocation | null;
   private uGridCamNormal!: WebGLUniformLocation | null;
   private uGridCamEast!: WebGLUniformLocation | null;
   private uGridCamNorth!: WebGLUniformLocation | null;
@@ -95,6 +97,7 @@ export class Renderer {
   private uCircleCam!: WebGLUniformLocation | null;
   private uCircleShake!: WebGLUniformLocation | null;
   private uCircleRadius!: WebGLUniformLocation | null;
+  private uCircleCore!: WebGLUniformLocation | null;
   private uCircleTime!: WebGLUniformLocation | null;
 
   private uBeamRes!: WebGLUniformLocation | null;
@@ -124,8 +127,6 @@ export class Renderer {
   private uCompDamageFlash!: WebGLUniformLocation | null;
   private uCompLowHp!: WebGLUniformLocation | null;
 
-  private uCopyTex!: WebGLUniformLocation | null;
-
   constructor(canvas: HTMLCanvasElement) {
     const gl = canvas.getContext('webgl2', {
       alpha: false,
@@ -149,8 +150,7 @@ export class Renderer {
       this.fboH = 0;
       this.sceneFbo = null;
       this.persistFbo = null;
-      this.bloomDownFbos.fill(null);
-      this.bloomUpFbos.fill(null);
+      this.bloomFbos = [];
       this.initResources();
       this.contextLost = false;
     });
@@ -176,18 +176,20 @@ export class Renderer {
     const gl = this.gl;
     this.halfFloat = gl.getExtension('EXT_color_buffer_float') !== null;
 
-    this.gridProg = this.buildProgram(GRID_VERT, GRID_FRAG);
+    this.gridProg = this.buildProgram(FULLSCREEN_VERT, GRID_FRAG);
     this.circleProg = this.buildProgram(CIRCLE_VERT, CIRCLE_FRAG);
     this.beamProg = this.buildProgram(BEAM_VERT, BEAM_FRAG);
     this.prefilterProg = this.buildProgram(FULLSCREEN_VERT, BLOOM_PREFILTER_FRAG);
     this.kawaseDownProg = this.buildProgram(FULLSCREEN_VERT, KAWASE_DOWN_FRAG);
     this.kawaseUpProg = this.buildProgram(FULLSCREEN_VERT, KAWASE_UP_FRAG);
     this.compositeProg = this.buildProgram(FULLSCREEN_VERT, COMPOSITE_FRAG);
-    this.copyProg = this.buildProgram(FULLSCREEN_VERT, COPY_FRAG);
 
     // Uniform lookups.
     this.uGridRes = gl.getUniformLocation(this.gridProg, 'u_resolution');
-    this.uGridCam = gl.getUniformLocation(this.gridProg, 'u_camera');
+    this.uGridDrift = gl.getUniformLocation(this.gridProg, 'u_drift');
+    this.uGridNebula = gl.getUniformLocation(this.gridProg, 'u_nebula');
+    gl.useProgram(this.gridProg);
+    gl.uniform1f(gl.getUniformLocation(this.gridProg, 'u_dither'), this.halfFloat ? 0 : 1 / 255);
     this.uGridCamNormal = gl.getUniformLocation(this.gridProg, 'u_cam_normal');
     this.uGridCamEast = gl.getUniformLocation(this.gridProg, 'u_cam_east');
     this.uGridCamNorth = gl.getUniformLocation(this.gridProg, 'u_cam_north');
@@ -201,6 +203,7 @@ export class Renderer {
     this.uCircleCam = gl.getUniformLocation(this.circleProg, 'u_camera');
     this.uCircleShake = gl.getUniformLocation(this.circleProg, 'u_shake');
     this.uCircleRadius = gl.getUniformLocation(this.circleProg, 'u_arena_radius');
+    this.uCircleCore = gl.getUniformLocation(this.circleProg, 'u_core');
     this.uCircleTime = gl.getUniformLocation(this.circleProg, 'u_time');
 
     this.uBeamRes = gl.getUniformLocation(this.beamProg, 'u_resolution');
@@ -230,26 +233,20 @@ export class Renderer {
     this.uCompDamageFlash = gl.getUniformLocation(this.compositeProg, 'u_damage_flash');
     this.uCompLowHp = gl.getUniformLocation(this.compositeProg, 'u_low_hp');
 
-    this.uCopyTex = gl.getUniformLocation(this.copyProg, 'u_tex');
-
     // Shared unit quad (-1..1).
     const quadVerts = new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]);
     const quadBuf = gl.createBuffer()!;
     gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
     gl.bufferData(gl.ARRAY_BUFFER, quadVerts, gl.STATIC_DRAW);
 
-    // Fullscreen & grid VAOs.
+    // Shared fullscreen VAO.
     this.fsVao = gl.createVertexArray()!;
     gl.bindVertexArray(this.fsVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
-    this.gridVao = gl.createVertexArray()!;
-    gl.bindVertexArray(this.gridVao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    this.nebula = this.bakeNebula();
 
     // Circle / SDF shape VAO (9 floats = 36 bytes per instance).
     this.circleInstanceBuf = gl.createBuffer()!;
@@ -280,7 +277,7 @@ export class Renderer {
     gl.vertexAttribPointer(5, 1, gl.FLOAT, false, CIRCLE_STRIDE, 32);
     gl.vertexAttribDivisor(5, 1);
 
-    // Beam VAO (11 floats = 44 bytes per instance).
+    // Beam VAO (10 floats = 40 bytes per instance).
     this.beamInstanceBuf = gl.createBuffer()!;
     this.beamVao = gl.createVertexArray()!;
     gl.bindVertexArray(this.beamVao);
@@ -309,11 +306,29 @@ export class Renderer {
     gl.vertexAttribPointer(5, 1, gl.FLOAT, false, BEAM_STRIDE, 36);
     gl.vertexAttribDivisor(5, 1);
 
-    gl.enableVertexAttribArray(6);
-    gl.vertexAttribPointer(6, 1, gl.FLOAT, false, BEAM_STRIDE, 40);
-    gl.vertexAttribDivisor(6, 1);
-
     gl.bindVertexArray(null);
+  }
+
+  private bakeNebula(): WebGLTexture {
+    const gl = this.gl;
+    const program = this.buildProgram(FULLSCREEN_VERT, NEBULA_FRAG);
+    const size = 1024;
+    const texture = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    const fb = gl.createFramebuffer()!;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+    gl.viewport(0, 0, size, size);
+    gl.useProgram(program);
+    gl.bindVertexArray(this.fsVao);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.deleteFramebuffer(fb);
+    gl.deleteProgram(program);
+    return texture;
   }
 
   private compileShader(type: number, src: string): WebGLShader {
@@ -373,13 +388,12 @@ export class Renderer {
   }
 
   private ensureFbos(w: number, h: number): void {
-    if (w === this.fboW && h === this.fboH && this.sceneFbo) return;
+    const levels = this.quality === 'reduced' ? 1 : this.quality === 'balanced' ? 3 : BLOOM_LEVELS;
+    if (w === this.fboW && h === this.fboH && this.bloomFbos.length === levels && this.sceneFbo) return;
     this.destroyFbo(this.sceneFbo);
     this.destroyFbo(this.persistFbo);
-    for (let i = 0; i < BLOOM_LEVELS; i++) {
-      this.destroyFbo(this.bloomDownFbos[i] ?? null);
-      this.destroyFbo(this.bloomUpFbos[i] ?? null);
-    }
+    for (const fbo of this.bloomFbos) this.destroyFbo(fbo);
+    this.bloomFbos = [];
 
     this.sceneFbo = this.makeFbo(w, h);
     this.persistFbo = this.makeFbo(w, h);
@@ -391,14 +405,13 @@ export class Renderer {
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
 
-    // Build 4-level Dual Kawase pyramid: 1/2, 1/4, 1/8, 1/16 resolution.
+    // Build up to four Dual Kawase levels, from half to 1/16 resolution.
     let bw = w;
     let bh = h;
-    for (let i = 0; i < BLOOM_LEVELS; i++) {
+    for (let i = 0; i < levels; i++) {
       bw = Math.max(2, bw >> 1);
       bh = Math.max(2, bh >> 1);
-      this.bloomDownFbos[i] = this.makeFbo(bw, bh);
-      this.bloomUpFbos[i] = this.makeFbo(bw, bh);
+      this.bloomFbos.push(this.makeFbo(bw, bh));
     }
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -424,7 +437,12 @@ export class Renderer {
   ): void {
     if (this.contextLost || pixelW < 2 || pixelH < 2) return;
     const gl = this.gl;
-    this.ensureFbos(pixelW, pixelH);
+    // Keep the final canvas and overlay at native resolution. Reduced effects
+    // render the offscreen scene once per CSS pixel, important on HiDPI phones.
+    const density = this.quality === 'high' ? 2 : this.quality === 'balanced' ? 1.5 : 1;
+    const sceneW = Math.min(pixelW, Math.ceil(viewW * density));
+    const sceneH = Math.min(pixelH, Math.ceil(viewH * density));
+    this.ensureFbos(sceneW, sceneH);
 
     const sceneFbo = this.sceneFbo!;
     const persistFbo = this.persistFbo!;
@@ -447,13 +465,31 @@ export class Renderer {
       cux = -sLon * sLat; cuy = cLat; cuz = -cLon * sLat;
     }
 
-    // ── Pass 1: Spherical crystal globe + starfield + caustics → HDR sceneFbo ──
+    // Integrate local travel instead of using longitude as a UV offset.
+    // This keeps distant stars continuous across the seam and at the poles.
+    if (this.prevNormal) {
+      const x = cnx - this.prevNormal[0];
+      const y = cny - this.prevNormal[1];
+      const z = cnz - this.prevNormal[2];
+      this.driftX += (x * cex + y * cey + z * cez) * arenaRadius;
+      this.driftY += (x * cux + y * cuy + z * cuz) * arenaRadius;
+      this.prevNormal[0] = cnx;
+      this.prevNormal[1] = cny;
+      this.prevNormal[2] = cnz;
+    } else {
+      this.prevNormal = [cnx, cny, cnz];
+    }
+
+    // ── Pass 1: Nebula, starfield and spherical grid → HDR sceneFbo ──
     gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo.fb);
-    gl.viewport(0, 0, pixelW, pixelH);
+    gl.viewport(0, 0, sceneW, sceneH);
     gl.disable(gl.BLEND);
     gl.useProgram(this.gridProg);
     gl.uniform2f(this.uGridRes, viewW, viewH);
-    gl.uniform2f(this.uGridCam, camera[0], camera[1]);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.nebula);
+    gl.uniform1i(this.uGridNebula, 0);
+    gl.uniform2f(this.uGridDrift, this.driftX, this.driftY);
     gl.uniform3f(this.uGridCamNormal, cnx, cny, cnz);
     gl.uniform3f(this.uGridCamEast, cex, cey, cez);
     gl.uniform3f(this.uGridCamNorth, cux, cuy, cuz);
@@ -462,33 +498,15 @@ export class Renderer {
     gl.uniform1f(this.uGridTime, time);
     gl.uniform1f(this.uGridIntensity, fx.intensity);
     gl.uniform1f(this.uGridBossMood, fx.bossMood);
-    gl.bindVertexArray(this.gridVao);
+    gl.bindVertexArray(this.fsVao);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-    // ── Pass 2: Instanced SDF shapes & optical plasma beams (additive HDR) ──
+    // ── Pass 2: Additive optical beams under faceted solids ──
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE);
 
-    if (circleCount > 0) {
-      gl.useProgram(this.circleProg);
-      gl.uniform2f(this.uCircleRes, viewW, viewH);
-      gl.uniform2f(this.uCircleCam, camera[0], camera[1]);
-      gl.uniform2f(this.uCircleShake, shake[0], shake[1]);
-      gl.uniform1f(this.uCircleRadius, arenaRadius);
-      gl.uniform1f(this.uCircleTime, time);
-      gl.bindVertexArray(this.circleVao);
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.circleInstanceBuf);
-      gl.bufferData(
-        gl.ARRAY_BUFFER,
-        circleData.subarray(0, circleCount * CIRCLE_STRIDE_FLOATS),
-        gl.STREAM_DRAW,
-      );
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, circleCount);
-    }
-
     if (beamCount > 0) {
-      // Auto-attenuate per-beam HDR intensity when hundreds of beams overlap so late-game
-      // refraction storms build vibrant layered spectral ribbons instead of flat whiteout!
+      // Attenuate overlapping beams as the volley grows.
       const beamDensity = 1.0 / Math.sqrt(1.0 + Math.max(0, beamCount - 14) / 34.0);
       gl.useProgram(this.beamProg);
       gl.uniform2f(this.uBeamRes, viewW, viewH);
@@ -507,27 +525,46 @@ export class Renderer {
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, beamCount);
     }
 
-    // ── Pass 3: 4-Level Dual Kawase Bloom Pyramid ──
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    if (circleCount > 0) {
+      gl.useProgram(this.circleProg);
+      gl.uniform2f(this.uCircleRes, viewW, viewH);
+      gl.uniform2f(this.uCircleCam, camera[0], camera[1]);
+      gl.uniform2f(this.uCircleShake, shake[0], shake[1]);
+      gl.uniform1f(this.uCircleRadius, arenaRadius);
+      gl.uniform1f(this.uCircleTime, time);
+      gl.uniform1i(this.uCircleCore, fx.core);
+      gl.bindVertexArray(this.circleVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.circleInstanceBuf);
+      gl.bufferData(
+        gl.ARRAY_BUFFER,
+        circleData.subarray(0, circleCount * CIRCLE_STRIDE_FLOATS),
+        gl.STREAM_DRAW,
+      );
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, circleCount);
+    }
+
+    // ── Pass 3: Dual Kawase Bloom Pyramid ──
     gl.disable(gl.BLEND);
     gl.bindVertexArray(this.fsVao);
 
     // 3a. Soft-knee bright-pass prefilter: scene → down[0] (1/2 res).
-    const d0 = this.bloomDownFbos[0]!;
+    const d0 = this.bloomFbos[0]!;
     gl.bindFramebuffer(gl.FRAMEBUFFER, d0.fb);
     gl.viewport(0, 0, d0.w, d0.h);
     gl.useProgram(this.prefilterProg);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, sceneFbo.tex);
     gl.uniform1i(this.uPreTex, 0);
-    gl.uniform2f(this.uPreTexel, 1 / pixelW, 1 / pixelH);
+    gl.uniform2f(this.uPreTexel, 1 / sceneW, 1 / sceneH);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-    // 3b. Downsample chain: down[0] → down[1] → down[2] → down[3] (1/16 res).
+    // 3b. Downsample to the coarsest level.
     gl.useProgram(this.kawaseDownProg);
     gl.uniform1i(this.uDownTex, 0);
-    for (let i = 1; i < BLOOM_LEVELS; i++) {
-      const src = this.bloomDownFbos[i - 1]!;
-      const dst = this.bloomDownFbos[i]!;
+    for (let i = 1; i < this.bloomFbos.length; i++) {
+      const src = this.bloomFbos[i - 1]!;
+      const dst = this.bloomFbos[i]!;
       gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fb);
       gl.viewport(0, 0, dst.w, dst.h);
       gl.bindTexture(gl.TEXTURE_2D, src.tex);
@@ -535,44 +572,24 @@ export class Renderer {
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
 
-    // 3c. Upsample pyramid: copy down[i] base + additive Dual Kawase upsample from up[i+1].
-    // Seed coarsest level up[last] directly from down[last].
-    const lastIdx = BLOOM_LEVELS - 1;
-    const coarsestDown = this.bloomDownFbos[lastIdx]!;
-    const coarsestUp = this.bloomUpFbos[lastIdx]!;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, coarsestUp.fb);
-    gl.viewport(0, 0, coarsestUp.w, coarsestUp.h);
-    gl.useProgram(this.copyProg);
-    gl.bindTexture(gl.TEXTURE_2D, coarsestDown.tex);
-    gl.uniform1i(this.uCopyTex, 0);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-
-    for (let i = lastIdx - 1; i >= 0; i--) {
-      const downCur = this.bloomDownFbos[i]!;
-      const upPrev = this.bloomUpFbos[i + 1]!;
-      const upCur = this.bloomUpFbos[i]!;
-
-      // Copy current octave detail.
-      gl.disable(gl.BLEND);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, upCur.fb);
-      gl.viewport(0, 0, upCur.w, upCur.h);
-      gl.useProgram(this.copyProg);
-      gl.bindTexture(gl.TEXTURE_2D, downCur.tex);
-      gl.uniform1i(this.uCopyTex, 0);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-
-      // Additively blend 8-tap tent upsample from coarser octave.
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.ONE, gl.ONE);
-      gl.useProgram(this.kawaseUpProg);
-      gl.bindTexture(gl.TEXTURE_2D, upPrev.tex);
-      gl.uniform1i(this.uUpTex, 0);
-      gl.uniform2f(this.uUpTexel, 1 / upPrev.w, 1 / upPrev.h);
-      gl.uniform1f(this.uUpWeight, BLOOM_UP_WEIGHTS[i] ?? 0.75);
+    // 3c. Blend each coarser octave directly into its finer neighbour.
+    // Source and destination are always different levels, so no copies needed.
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.useProgram(this.kawaseUpProg);
+    gl.uniform1i(this.uUpTex, 0);
+    for (let i = this.bloomFbos.length - 2; i >= 0; i--) {
+      const src = this.bloomFbos[i + 1]!;
+      const dst = this.bloomFbos[i]!;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fb);
+      gl.viewport(0, 0, dst.w, dst.h);
+      gl.bindTexture(gl.TEXTURE_2D, src.tex);
+      gl.uniform2f(this.uUpTexel, 1 / src.w, 1 / src.h);
+      gl.uniform1f(this.uUpWeight, BLOOM_UP_WEIGHTS[i]);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
 
-    // ── Pass 4: Final ACES Filmic Composite → Screen ──
+    // ── Pass 4: Final Optical Composite → Screen ──
     gl.disable(gl.BLEND);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, pixelW, pixelH);
@@ -583,7 +600,7 @@ export class Renderer {
     gl.uniform1i(this.uCompScene, 0);
 
     gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, this.bloomUpFbos[0]!.tex);
+    gl.bindTexture(gl.TEXTURE_2D, d0.tex);
     gl.uniform1i(this.uCompBloom, 1);
 
     gl.activeTexture(gl.TEXTURE2);
@@ -598,16 +615,9 @@ export class Renderer {
     gl.uniform1f(this.uCompLowHp, fx.lowHp);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-    // ── Pass 5: Persist HDR scene for next frame's light trail ──
-    gl.bindFramebuffer(gl.FRAMEBUFFER, persistFbo.fb);
-    gl.viewport(0, 0, pixelW, pixelH);
-    gl.useProgram(this.copyProg);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, sceneFbo.tex);
-    gl.uniform1i(this.uCopyTex, 0);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    // ── Pass 5: The current HDR scene is next frame's persistence texture. ──
+    this.persistFbo = sceneFbo;
+    this.sceneFbo = persistFbo;
     gl.bindVertexArray(null);
   }
 }
