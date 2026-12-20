@@ -12,13 +12,13 @@ wasm-bindgen = "0.2"
 glam = "0.29"
 web-sys = { version = "0.3", features = ["console"] }
 
-# Aggressive size optimization for the shipped wasm blob.
+# Optimize hot combat, projection and movement loops for throughput.
 [profile.release]
-opt-level = "z"
+opt-level = 3
 lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
 
 [package.metadata.wasm-pack.profile.release]
-wasm-opt = ["-Oz", "--enable-bulk-memory", "--enable-nontrapping-float-to-int"]
+wasm-opt = ["-O3", "--enable-bulk-memory", "--enable-nontrapping-float-to-int"]

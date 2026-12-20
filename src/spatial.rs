@@ -4,7 +4,7 @@
 //! late-game hordes (1,000+ enemies) get O(1) neighborhood lookups for
 //! enemy soft-separation, beams, halos, frost fields, and area pulses.
 
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 
 const CELL_SIZE: f32 = 72.0;
 const INV_CELL_SIZE: f32 = 1.0 / CELL_SIZE;
@@ -12,12 +12,13 @@ const GRID_DIM: usize = 32;
 const GRID_CELLS: usize = GRID_DIM * GRID_DIM;
 const HALF_EXTENT: f32 = (GRID_DIM as f32 * 0.5) * CELL_SIZE; // 1152.0 world units
 /// Padding matching maximum enemy hitbox radius (`PULSAR_PULSE_RADIUS = 42.0`).
-const QUERY_ENTITY_PAD: f32 = 42.0;
+pub(crate) const QUERY_ENTITY_PAD: f32 = 42.0;
 
 pub struct SpatialGrid {
     head: [i32; GRID_CELLS],
     next: Vec<i32>,
     local_pos: Vec<Vec2>,
+    normals: Vec<Vec3>,
     overflow: Vec<usize>,
 }
 
@@ -27,26 +28,31 @@ impl SpatialGrid {
             head: [-1; GRID_CELLS],
             next: Vec::with_capacity(1024),
             local_pos: Vec::with_capacity(1024),
+            normals: Vec::with_capacity(1024),
             overflow: Vec::with_capacity(64),
         }
     }
 
     /// Rebuilds the grid in O(N) with zero heap allocations after warm-up.
-    /// `positions` yields the tangent delta `nearest_globe_delta(origin, e.pos)` for each index.
+    /// Store both player-tangent coordinates and the corresponding world
+    /// normal, saving the sin/cos work for repeated off-center attacks.
     pub fn rebuild<F>(&mut self, count: usize, mut local_pos_fn: F)
     where
-        F: FnMut(usize) -> Vec2,
+        F: FnMut(usize) -> (Vec2, Vec3),
     {
         self.head.fill(-1);
         self.next.clear();
         self.local_pos.clear();
+        self.normals.clear();
+        self.normals.reserve(count);
         self.overflow.clear();
 
         self.next.resize(count, -1);
         self.local_pos.reserve(count);
 
         for i in 0..count {
-            let p = local_pos_fn(i);
+            let (p, normal) = local_pos_fn(i);
+            self.normals.push(normal);
             self.local_pos.push(p);
             if let Some(cell) = Self::cell_index(p) {
                 self.next[i] = self.head[cell];
@@ -60,6 +66,11 @@ impl SpatialGrid {
     #[inline]
     pub fn local_pos(&self, idx: usize) -> Vec2 {
         self.local_pos[idx]
+    }
+
+    #[inline]
+    pub fn normal(&self, idx: usize) -> Vec3 {
+        self.normals[idx]
     }
 
     #[inline]
@@ -147,6 +158,39 @@ impl SpatialGrid {
         self.query_aabb(min_p, max_p, visit);
     }
 
+    /// Exact closest target, preserving the original lower-index tie break.
+    /// Homing beams typically find a target within the first cell radius.
+    /// Expand until the best result is strictly within the tested square,
+    /// falling back to a full scan for sparse or distant targets.
+    pub fn nearest(&self, center: Vec2, eligible: impl Fn(usize) -> bool) -> Option<usize> {
+        let mut best = None;
+        let mut best_sq = f32::INFINITY;
+        for r in [CELL_SIZE, CELL_SIZE * 3.0] {
+            if self.local_pos.len() < 48 {
+                break;
+            }
+            let pad = Vec2::splat(r);
+            self.query_aabb(center - pad, center + pad, |i| {
+                let ds = self.local_pos[i].distance_squared(center);
+                if (ds < best_sq || (ds == best_sq && Some(i) < best)) && eligible(i) {
+                    best = Some(i);
+                    best_sq = ds;
+                }
+            });
+            if best_sq < r * r {
+                return best;
+            }
+        }
+        for (i, p) in self.local_pos.iter().enumerate() {
+            let ds = p.distance_squared(center);
+            if (ds < best_sq || (ds == best_sq && Some(i) < best)) && eligible(i) {
+                best = Some(i);
+                best_sq = ds;
+            }
+        }
+        best
+    }
+
     /// Visits up to `max_neighbors` nearby indices in the 3x3 cell neighborhood of `idx`.
     pub fn visit_neighbors<F>(&self, idx: usize, max_neighbors: usize, mut visit: F)
     where
@@ -203,7 +247,7 @@ mod tests {
             Vec2::new(1500.0, 0.0), // overflow
         ];
         let mut grid = SpatialGrid::new();
-        grid.rebuild(pts.len(), |i| pts[i]);
+        grid.rebuild(pts.len(), |i| (pts[i], Vec3::Z));
 
         let mut found = Vec::new();
         grid.query_circle(Vec2::ZERO, 60.0, |i| found.push(i));

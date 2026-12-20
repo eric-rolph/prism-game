@@ -119,8 +119,10 @@ impl Game {
         let origin = self.player.pos;
         let enemies = &self.enemies;
         let frame = GlobeFrame::from_pos(origin);
-        self.spatial
-            .rebuild(enemies.len(), |i| frame.delta_to(enemies[i].pos));
+        self.spatial.rebuild(enemies.len(), |i| {
+            let normal = globe_normal(enemies[i].pos);
+            (frame.delta_to_normal(normal), normal)
+        });
         self.spatial_origin = origin;
         self.spatial_count = enemies.len();
         self.spatial_dirty = false;
@@ -131,11 +133,11 @@ impl Game {
         if count < 2 {
             return;
         }
-        // Soft separation keeps swarms flowing organically instead of collapsing to 1 pixel.
-        // Bounded neighborhood work even at the tip of a closing formation.
-        let pushes = &mut self.swarms.pushes;
-        pushes.clear();
-        pushes.resize(count, Vec2::ZERO);
+        // Neighbor positions are frozen in the grid until the next rebuild.
+        // The only other neighbor input is its radius, so apply each impulse
+        // immediately without storing and walking a second array of pushes.
+        let origin = GlobeFrame::from_pos(self.player.pos);
+        let mut moved = false;
         for i in 0..count {
             let e = &self.enemies[i];
             if e.spawn_grace > 0.0 || e.state == EnemyState::Charging {
@@ -161,28 +163,26 @@ impl Game {
                     acc += dir * overlap;
                 }
             });
-            if acc.length_squared() > 1e-5 {
-                let len = acc.length().min(1.5);
-                pushes[i] = acc.normalize_or_zero() * (ENEMY_SEPARATION_SPEED * len * dt);
+            let push = acc.clamp_length_max(1.5) * (ENEMY_SEPARATION_SPEED * dt);
+            if acc.length_squared() <= 1e-5 || push.length_squared() <= 1e-6 {
+                continue;
             }
-        }
-        let mut moved = false;
-        for (i, &push) in pushes.iter().enumerate() {
-            if push.length_squared() > 1e-6 {
-                let e = &mut self.enemies[i];
-                let local = parallel_transport_2d(self.player.pos, e.pos, push);
-                if matches!(e.state, EnemyState::Formation { .. }) {
-                    // Shed closing velocity on the collision normal. Retain
-                    // tangential momentum so squads slide around heavy units.
-                    let normal = local.normalize_or_zero();
-                    let closing = normal.dot(e.charge_dir).min(0.0);
-                    e.charge_dir -= normal * closing * (dt * 14.0).min(1.0);
-                    move_on_globe_transport(&mut e.pos, &mut e.charge_dir, local);
-                } else {
-                    move_on_globe(&mut e.pos, local);
-                }
-                moved = true;
+            let e = &mut self.enemies[i];
+            let frame = GlobeFrame::from_pos(e.pos);
+            let world = origin.east * push.x + origin.north * push.y;
+            let v = parallel_transport_vec3(origin.normal, frame.normal, world);
+            let local = Vec2::new(v.dot(frame.east), v.dot(frame.north));
+            if matches!(e.state, EnemyState::Formation { .. }) {
+                // Shed closing velocity on the collision normal. Retain
+                // tangential momentum so squads slide around heavy units.
+                let normal = local.normalize_or_zero();
+                let closing = normal.dot(e.charge_dir).min(0.0);
+                e.charge_dir -= normal * closing * (dt * 14.0).min(1.0);
+                frame.move_transport(&mut e.pos, &mut e.charge_dir, local);
+            } else {
+                e.pos = frame.endpoint(local);
             }
+            moved = true;
         }
         if moved {
             self.spatial_dirty = true;
@@ -405,7 +405,7 @@ impl Game {
 
     pub(super) fn enemy_cap_for_wave(&self) -> usize {
         if self.is_rush() {
-            return 80 + 27 * self.wave as usize;
+            return self.formation_capacity();
         }
         let overdrive_minutes = ((self.time - OVERDRIVE_START) / 60.0).max(0.0);
         let overdrive_bonus = (overdrive_minutes * 18.0) as usize;
@@ -421,7 +421,7 @@ impl Game {
         if self.wave < 3 {
             cap.min(ONRAMP_CAP_BASE + self.wave as usize * ONRAMP_CAP_PER_WAVE)
         } else {
-            cap
+            cap.max(self.formation_capacity()).min(MAX_ENEMIES)
         }
     }
 
@@ -768,64 +768,48 @@ impl Game {
         weighted_pick(&pool, &mut self.rng).unwrap_or(EnemyKind::Drone)
     }
 
-    pub(super) fn find_nearest_enemy_pos_from(&self, origin: Vec2) -> Option<Vec2> {
-        let nearest_enemy = self
-            .enemies
-            .iter()
-            .filter(|e| e.hp > 0.0)
-            .map(|e| {
-                let delta = nearest_globe_delta(origin, e.pos);
-                (origin + delta, delta.length_squared())
+    pub(super) fn local_boss_targets(&self, frame: GlobeFrame) -> [Option<Vec2>; 3] {
+        let Some(b) = self.boss.as_ref().filter(|b| b.state == BossState::Active && b.hp > 0.0)
+        else {
+            return [None; 3];
+        };
+        if b.kind == BossKind::Hydra {
+            std::array::from_fn(|i| {
+                (b.lobe_alive[i] && b.lobe_hp[i] > 0.0)
+                    .then(|| frame.delta_to(Game::hydra_lobe_pos(b, i)))
             })
-            .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
-            .map(|(p, d)| (p, d));
-
-        let nearest_boss = self.boss.as_ref().and_then(|b| {
-            if b.state != BossState::Active || b.hp <= 0.0 {
-                return None;
-            }
-            match b.kind {
-                BossKind::Hydra => (0..3usize)
-                    .filter(|&i| b.lobe_hp[i] > 0.0)
-                    .map(|i| {
-                        let lp = Game::hydra_lobe_pos(b, i);
-                        let delta = nearest_globe_delta(origin, lp);
-                        (origin + delta, delta.length_squared())
-                    })
-                    .min_by(|a, c| a.1.partial_cmp(&c.1).unwrap_or(std::cmp::Ordering::Equal)),
-                _ => {
-                    let delta = nearest_globe_delta(origin, b.pos);
-                    Some((origin + delta, delta.length_squared()))
-                }
-            }
-        });
-
-        match (nearest_enemy, nearest_boss) {
-            (Some(enemy), Some(boss)) => {
-                if boss.1 < enemy.1 {
-                    Some(boss.0)
-                } else {
-                    Some(enemy.0)
-                }
-            }
-            (Some(enemy), None) => Some(enemy.0),
-            (None, Some(boss)) => Some(boss.0),
-            (None, None) => None,
+        } else {
+            [Some(frame.delta_to(b.pos)), None, None]
         }
     }
 
-    pub(super) fn find_secondary_target(&self) -> Option<Vec2> {
-        let mut by_dist: Vec<(Vec2, f32)> = self
-            .enemies
-            .iter()
-            .filter(|e| e.hp > 0.0)
-            .map(|e| {
-                let delta = nearest_globe_delta(self.player.pos, e.pos);
-                (self.player.pos + delta, delta.length_squared())
-            })
-            .collect();
-        by_dist.sort_unstable_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-        by_dist.get(1).map(|(p, _)| *p)
+    pub(super) fn find_nearest_enemy_pos_from(&mut self, origin: Vec2) -> Option<Vec2> {
+        self.ensure_spatial_grid();
+        let frame = GlobeFrame::from_pos(origin);
+        let enemy = if origin == self.player.pos {
+            self.spatial.nearest(Vec2::ZERO, |i| self.enemies[i].hp > 0.0)
+                .map(|i| self.spatial.local_pos(i))
+        } else {
+            // Chord and great-circle distance have the same ordering. Only
+            // project the selected target for an off-center echo or twin.
+            self.enemies.iter().enumerate()
+                .filter(|(_, e)| e.hp > 0.0)
+                .map(|(i, _)| self.spatial.normal(i))
+                .min_by(|a, b| a.distance_squared(frame.normal)
+                    .total_cmp(&b.distance_squared(frame.normal)))
+                .map(|n| frame.delta_to_normal(n))
+        };
+        enemy.into_iter()
+            .chain(self.local_boss_targets(frame).into_iter().flatten())
+            .min_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))
+            .map(|delta| origin + delta)
+    }
+
+    pub(super) fn find_secondary_target(&mut self) -> Option<Vec2> {
+        self.ensure_spatial_grid();
+        let first = self.spatial.nearest(Vec2::ZERO, |i| self.enemies[i].hp > 0.0)?;
+        self.spatial.nearest(Vec2::ZERO, |i| i != first && self.enemies[i].hp > 0.0)
+            .map(|i| self.player.pos + self.spatial.local_pos(i))
     }
 
     pub(super) fn wave_shape(&self) -> WaveShape {

@@ -2,6 +2,23 @@
 
 use super::*;
 
+#[cfg(test)]
+mod tests;
+
+/// Contact and aura radii are small positive arcs on the sphere. A chord
+/// cannot exceed its arc, and sin(x) >= x - x³/6 bounds it from below.
+/// Only pairs in the narrow band between these bounds require trig.
+#[inline]
+fn within_arc(chord_squared: f32, reach: f32) -> bool {
+    let dist_sq = chord_squared * GLOBE_RADIUS.powi(2);
+    if dist_sq >= reach * reach {
+        return false;
+    }
+    let lower = reach * (1.0 - reach * reach / (24.0 * GLOBE_RADIUS.powi(2)));
+    dist_sq < lower * lower
+        || dist_sq < ((2.0 * GLOBE_RADIUS) * (reach / (2.0 * GLOBE_RADIUS)).sin()).powi(2)
+}
+
 impl Game {
     fn finish_player_death(&mut self) {
         self.player.hp = 0.0;
@@ -17,6 +34,7 @@ impl Game {
         self.audio_gem_count = 0;
         self.audio_event_bits = 0;
         self.cascade_rays = 0;
+        self.reset_beam_budget();
         self.hit_stop_pulse = 0.0;
 
         if self.leveling_up || self.dead {
@@ -128,13 +146,20 @@ impl Game {
                 },
                 is_echo: false,
             });
+            let dash_frame = GlobeFrame::from_pos(seg_start);
+            let dash_end = dash_frame.delta_to(seg_end);
+            let reach = dash_end.length() + slice_thick;
             for e in &mut self.enemies {
-                if e.hp > 0.0
-                    && capsule_circle_intersect_globe(
-                        seg_start,
-                        seg_end,
+                if e.hp <= 0.0 {
+                    continue;
+                }
+                let n = globe_normal(e.pos);
+                if n.distance_squared(dash_frame.normal) * GLOBE_RADIUS.powi(2) <= (reach + e.radius).powi(2)
+                    && capsule_circle_intersect(
+                        Vec2::ZERO,
+                        dash_end,
                         slice_thick,
-                        e.pos,
+                        dash_frame.delta_to_normal(n),
                         e.radius,
                     )
                 {
@@ -303,6 +328,7 @@ impl Game {
         self.reconcile_boss_trial();
         self.update_boss(dt);
         self.advance_boss_trial(dt);
+        self.advance_crossfire();
         self.update_void_shockwaves(dt);
         if !rush {
             self.update_obelisk(dt);
@@ -318,14 +344,14 @@ impl Game {
                 .then_some(b.pos)
         });
         let mut new_void_shells: Vec<VoidShell> = Vec::new();
-        let mut gravity_wells: Vec<Vec2> = Vec::new();
+        let mut gravity_wells = Vec::new();
         let mut weaver_links: Vec<(u32, Vec2)> = Vec::new();
         let player_vel_snap = self.player_vel;
         // One predicted position per tick. Cap the lead during a phase dash.
-        let intercept = tangent_endpoint_on_globe(
+        let intercept = globe_normal(tangent_endpoint_on_globe(
             player_pos,
             (player_vel_snap * 0.30).clamp_length_max(125.0),
-        );
+        ));
         for e in &mut self.enemies {
             if e.spawn_grace > 0.0 {
                 e.spawn_grace = (e.spawn_grace - dt).max(0.0);
@@ -457,7 +483,7 @@ impl Game {
                 }
                 EnemyState::Anchored => {
                     e.state_timer += dt;
-                    gravity_wells.push(e.pos);
+                    gravity_wells.push((e.pos, globe_normal(e.pos)));
                     if globe_distance(e.pos, player_pos) > 300.0 {
                         e.state = EnemyState::Drifting;
                     }
@@ -576,18 +602,28 @@ impl Game {
         }
 
         // Anchor Gravity Wells: gently pull player & nearby XP gems inward!
-        for well_pos in &gravity_wells {
+        for (well_pos, _) in &gravity_wells {
             let to_well = nearest_globe_delta(self.player.pos, *well_pos);
             let dist = to_well.length();
             if dist > 18.0 && dist < 155.0 && self.player.dash_timer <= 0.0 {
                 let pull = (1.0 - dist / 155.0) * 115.0;
                 self.shift_player_world(to_well.normalize_or_zero() * pull * dt);
             }
+        }
+        if !gravity_wells.is_empty() {
             for g in &mut self.gems {
-                let gd = nearest_globe_delta(g.pos, *well_pos);
-                let l = gd.length();
-                if l > 12.0 && l < 155.0 {
-                    move_on_globe(&mut g.pos, gd.normalize_or_zero() * 90.0 * dt);
+                let mut n = globe_normal(g.pos);
+                for &(_, well) in &gravity_wells {
+                    if n.distance_squared(well) * GLOBE_RADIUS.powi(2) > 155.0 * 155.0 {
+                        continue;
+                    }
+                    let frame = GlobeFrame::from_pos(g.pos);
+                    let gd = frame.delta_to_normal(well);
+                    let l = gd.length();
+                    if l > 12.0 && l < 155.0 {
+                        g.pos = frame.endpoint(gd * (90.0 * dt / l));
+                        n = globe_normal(g.pos);
+                    }
                 }
             }
         }
@@ -633,14 +669,11 @@ impl Game {
         }
 
         // --- VoidShell update ---
-        for s in &mut self.void_shells {
+        self.void_shells.retain_mut(|s| {
             s.altitude -= s.descent_speed * dt;
-        }
-        let (landed, active): (Vec<VoidShell>, Vec<VoidShell>) =
-            self.void_shells.drain(..).partition(|s| s.altitude <= 0.0);
-        self.void_shells = active;
-
-        for s in landed {
+            if s.altitude > 0.0 {
+                return true;
+            }
             // Area damage to player.
             if self.player.iframe_timer <= 0.0
                 && globe_distance(self.player.pos, s.target) < VOID_SHELL_LAND_RADIUS_DAMAGE
@@ -669,32 +702,46 @@ impl Game {
                 });
             }
             self.shake_amount = (self.shake_amount + 3.0).min(10.0);
-        }
+            false
+        });
 
-        // VoidShell beam interception (player must be at altitude).
+        // Test each beam in a single tangent frame, even with all twelve
+        // mortar slots occupied. Only project shells close enough to hit.
         if self.player.altitude >= VOID_SHELL_INTERCEPT_ALTITUDE && !self.void_shells.is_empty() {
-            let beam_segments: Vec<(Vec2, Vec2, f32)> = self
-                .beams
-                .iter()
-                .map(|b| (b.start, b.end, b.thickness))
-                .collect();
-            let mut intercepted: Vec<usize> = Vec::new();
-            for (si, shell) in self.void_shells.iter().enumerate() {
-                let hit = beam_segments.iter().any(|(bstart, bend, bthick)| {
-                    capsule_circle_intersect_globe(
-                        *bstart,
-                        *bend,
-                        bthick * 0.5,
-                        shell.pos,
-                        shell.radius * (2.0 - shell.altitude),
-                    )
-                });
-                if hit {
-                    intercepted.push(si);
+            let mut targets = [glam::Vec3::ZERO; MAX_VOID_SHELLS];
+            let mut intercepted = [false; MAX_VOID_SHELLS];
+            let mut remaining = self.void_shells.len();
+            for (i, s) in self.void_shells.iter().enumerate() {
+                targets[i] = globe_normal(s.pos);
+            }
+            for beam in &self.beams {
+                let frame = GlobeFrame::from_pos(beam.start);
+                let end = frame.delta_to(beam.end);
+                let half = beam.thickness * 0.5;
+                let reach = end.length() + half;
+                for (i, s) in self.void_shells.iter().enumerate() {
+                    let radius = s.radius * (2.0 - s.altitude);
+                    if intercepted[i]
+                        || targets[i].distance_squared(frame.normal) * GLOBE_RADIUS.powi(2)
+                            > (reach + radius).powi(2)
+                    {
+                        continue;
+                    }
+                    let center = frame.delta_to_normal(targets[i]);
+                    if capsule_circle_intersect(Vec2::ZERO, end, half, center, radius) {
+                        intercepted[i] = true;
+                        remaining -= 1;
+                    }
+                }
+                if remaining == 0 {
+                    break;
                 }
             }
-            for si in intercepted.iter().rev() {
-                let shell = self.void_shells.remove(*si);
+            for i in (0..self.void_shells.len()).rev() {
+                if !intercepted[i] {
+                    continue;
+                }
+                let shell = self.void_shells.remove(i);
                 for _ in 0..16 {
                     let a = self.rng.angle();
                     self.particles.push(Particle {
@@ -835,20 +882,51 @@ impl Game {
                 self.shift_player_world(away * (c_radius + self.player.radius - dist));
             }
         }
-        // Crystal-enemy collision (Dashers crash and take damage, others push away).
+        // The separation pass already cached enemy normals. Each obstacle
+        // tests a chord before computing the full geodesic displacement. Keep
+        // crystal order (one push can move an enemy into the next crystal).
         let mut crystal_pushed_enemy = false;
-        for c in &self.crystals {
-            for e in &mut self.enemies {
-                let to_enemy = nearest_globe_delta(c.pos, e.pos);
-                let dist = to_enemy.length();
-                if dist < c.radius + e.radius {
-                    if e.kind == EnemyKind::Dasher && e.state == EnemyState::Charging {
-                        e.hp -= 50.0;
-                        e.state = EnemyState::Drifting;
+        let mut contact_dmg = 0.0_f32;
+        if !self.crystals.is_empty() || self.player.iframe_timer <= 0.0 {
+            let mut normals = [glam::Vec3::ZERO; MAX_CRYSTALS];
+            for (n, c) in normals.iter_mut().zip(&self.crystals) {
+                *n = globe_normal(c.pos);
+            }
+            let stale = self.spatial_dirty || self.spatial_count != self.enemies.len();
+            for (i, e) in self.enemies.iter_mut().enumerate() {
+                let mut n = if stale {
+                    globe_normal(e.pos)
+                } else {
+                    self.spatial.normal(i)
+                };
+                for (c, &center) in self.crystals.iter().zip(&normals) {
+                    let reach = c.radius + e.radius;
+                    if n.distance_squared(center) * GLOBE_RADIUS.powi(2) >= reach.powi(2) {
+                        continue;
                     }
-                    let push = to_enemy.normalize_or_zero() * (c.radius + e.radius - dist);
-                    move_on_globe(&mut e.pos, push);
-                    crystal_pushed_enemy = true;
+                    let frame = GlobeFrame::from_pos(e.pos);
+                    let away = -frame.delta_to_normal(center);
+                    let dist = away.length();
+                    if dist < reach {
+                        if e.kind == EnemyKind::Dasher && e.state == EnemyState::Charging {
+                            e.hp -= 50.0;
+                            e.state = EnemyState::Drifting;
+                        }
+                        let push = away.try_normalize().unwrap_or(Vec2::X) * (reach - dist);
+                        if matches!(e.state, EnemyState::Formation { .. }) {
+                            frame.move_transport(&mut e.pos, &mut e.charge_dir, push);
+                        } else {
+                            e.pos = frame.endpoint(push);
+                        }
+                        n = globe_normal(e.pos);
+                        crystal_pushed_enemy = true;
+                    }
+                }
+                if self.player.iframe_timer <= 0.0 && contact_dmg == 0.0
+                    && e.hp > 0.0 && e.spawn_grace <= 0.0
+                    && within_arc(n.distance_squared(self.player_frame.normal), e.radius + self.player.radius)
+                {
+                    contact_dmg = e.contact_damage;
                 }
             }
         }
@@ -856,25 +934,11 @@ impl Game {
             self.mark_spatial_dirty();
         }
 
-        // Enemy contact damage to player (checked BEFORE beams fire so enemies that
-        // reach the player aren't killed before they can deal damage).
-        if self.player.iframe_timer <= 0.0 {
-            let mut contact_dmg = 0.0_f32;
-            for e in &self.enemies {
-                if e.hp <= 0.0 || e.spawn_grace > 0.0 {
-                    continue;
-                }
-                let dist = globe_distance(e.pos, self.player.pos);
-                if dist < e.radius + self.player.radius {
-                    contact_dmg = e.contact_damage;
-                    break;
-                }
-            }
-            if contact_dmg > 0.0 {
-                self.apply_damage_to_player(contact_dmg, DamageSource::EnemyContact);
-                self.player.iframe_timer = IFRAME_DURATION;
-                self.shake_amount += SHAKE_HIT_PX;
-            }
+        // Contact damage is committed before firing, after all crystal pushes.
+        if contact_dmg > 0.0 {
+            self.apply_damage_to_player(contact_dmg, DamageSource::EnemyContact);
+            self.player.iframe_timer = IFRAME_DURATION;
+            self.shake_amount += SHAKE_HIT_PX;
         }
         if self.player.iframe_timer <= 0.0 {
             if let Some(boss) = &self.boss {
@@ -1007,16 +1071,23 @@ impl Game {
         // Project once for all auras. The 3D chord is a lower bound on arc
         // length, even across a pole or seam. Reject distant pairs cheaply.
         self.aura_normals.clear();
-        if !halo_snapshots.is_empty() || !self.frost_fields.is_empty() ||
-            !self.pulses.is_empty() || self.inventory.level(ShardKind::Interference) > 0 {
-            self.aura_normals.extend(self.enemies.iter().map(|e| globe_normal(e.pos)));
+        if !halo_snapshots.is_empty()
+            || !self.frost_fields.is_empty()
+            || !self.pulses.is_empty()
+            || self.inventory.level(ShardKind::Interference) > 0
+            || self.inventory.level(ShardKind::Barrier) > 0
+        {
+            if self.spatial_dirty || self.spatial_count != self.enemies.len() {
+                self.aura_normals.extend(self.enemies.iter().map(|e| (globe_normal(e.pos), false)));
+            } else {
+                self.aura_normals.extend((0..self.enemies.len()).map(|i| (self.spatial.normal(i), false)));
+            }
         }
         let halo_dps = HALO_DPS * global_aura_dmg;
         for (hpos, hsize) in &halo_snapshots {
             let normal = globe_normal(*hpos);
-            for (e, n) in self.enemies.iter_mut().zip(&self.aura_normals) {
-                if n.distance_squared(normal) * GLOBE_RADIUS.powi(2) < (hsize + e.radius).powi(2)
-                    && globe_distance(e.pos, *hpos) < hsize + e.radius {
+            for (e, (n, _)) in self.enemies.iter_mut().zip(&self.aura_normals) {
+                if within_arc(n.distance_squared(normal), hsize + e.radius) {
                     e.hp -= halo_dps * dt;
                     if frozen_orbit {
                         e.slow_timer = e.slow_timer.max(FROST_SLOW_DURATION);
@@ -1084,9 +1155,9 @@ impl Game {
             self.player.barrier_hp =
                 (self.player.barrier_hp + barrier_regen * dt).min(self.player.barrier_max);
             // Contact damage to enemies within barrier radius.
-            for e in &mut self.enemies {
-                let dist = globe_distance(e.pos, self.player.pos);
-                if dist < BARRIER_RADIUS + e.radius {
+            for (e, (n, _)) in self.enemies.iter_mut().zip(&self.aura_normals) {
+                let reach = BARRIER_RADIUS + e.radius;
+                if within_arc(n.distance_squared(self.player_frame.normal), reach) {
                     e.hp -= barrier_dps * dt;
                 }
             }
@@ -1143,14 +1214,6 @@ impl Game {
                 self.interference_timer = if resonance { 1.0 } else { 2.0 } / interf_level as f32;
             }
         }
-        let mut pulse_snapshots: Vec<(Vec2, f32, f32, PulseKind, f32)> =
-            Vec::with_capacity(self.pulses.len());
-        for p in &mut self.pulses {
-            let prev_r = p.current_radius();
-            p.life += dt;
-            let curr_r = p.current_radius();
-            pulse_snapshots.push((p.pos, prev_r, curr_r, p.kind, p.damage_multiplier));
-        }
         let singularity = self.inventory.has_evolution(EvolutionKind::Singularity);
         let gravity_pull: Option<f32> = if self
             .inventory
@@ -1186,7 +1249,11 @@ impl Game {
             1.0
         };
         let mut pulse_pulled_enemy = false;
-        for &(ppos, prev_r, curr_r, kind, damage_multiplier) in &pulse_snapshots {
+        for pulse in &mut self.pulses {
+            let prev_r = pulse.current_radius();
+            pulse.life += dt;
+            let curr_r = pulse.current_radius();
+            let (ppos, kind, damage_multiplier) = (pulse.pos, pulse.kind, pulse.damage_multiplier);
             let ring_thickness = match kind {
                 PulseKind::Interference => INTERFERENCE_RING_THICKNESS,
                 PulseKind::Mine => INTERFERENCE_RING_THICKNESS * 1.6,
@@ -1209,16 +1276,23 @@ impl Game {
             };
             let normal = globe_normal(ppos);
             let pull_reach = if pulse_pull.is_some() { curr_r + pull_range_bonus } else { 0.0 };
-            for (e, n) in self.enemies.iter_mut().zip(&mut self.aura_normals) {
+            for (e, (n, moved)) in self.enemies.iter_mut().zip(&mut self.aura_normals) {
                 let limit = pull_reach.max(curr_r + ring_thickness + e.radius);
-                if n.distance_squared(normal) * GLOBE_RADIUS.powi(2) > limit.powi(2) { continue; }
-                let delta = nearest_globe_delta(e.pos, ppos);
-                let d = delta.length();
+                let chord_sq = n.distance_squared(normal);
+                if chord_sq * GLOBE_RADIUS.powi(2) > limit.powi(2) {
+                    continue;
+                }
+                // The chord gives exact great-circle distance. Integrate pull
+                // along the tangent on the unit sphere to avoid rebuilding
+                // two longitude/latitude frames for each pulse-enemy pair.
+                let d = (2.0 * GLOBE_RADIUS) * (chord_sq.sqrt() * 0.5).min(1.0).asin();
                 if let Some(pull) = pulse_pull {
-                    if d > 1.0 && d < curr_r + pull_range_bonus {
-                        let falloff = (1.0 - d / (curr_r + pull_range_bonus)).clamp(0.0, 1.0);
-                        move_on_globe(&mut e.pos, delta * (pull * falloff * dt / d));
-                        *n = globe_normal(e.pos);
+                    if d > 1.0 && d < pull_reach {
+                        let step = pull * (1.0 - d / pull_reach) * dt;
+                        let tangent = (normal - *n * n.dot(normal)).normalize_or_zero();
+                        let (sin_t, cos_t) = (step / GLOBE_RADIUS).sin_cos();
+                        *n = (*n * cos_t + tangent * sin_t).normalize_or_zero();
+                        *moved = true;
                         pulse_pulled_enemy = true;
                     }
                 }
@@ -1257,6 +1331,17 @@ impl Game {
             }
         }
         if pulse_pulled_enemy {
+            // Overlapping fields see the new normal immediately, but only the
+            // final position needs converting back to longitude and latitude.
+            for (e, &(normal, moved)) in self.enemies.iter_mut().zip(&self.aura_normals) {
+                if moved {
+                    let next = globe_pos_from_normal(normal);
+                    if matches!(e.state, EnemyState::Formation { .. }) {
+                        e.charge_dir = parallel_transport_2d(e.pos, next, e.charge_dir);
+                    }
+                    e.pos = next;
+                }
+            }
             self.mark_spatial_dirty();
         }
         self.pulses.retain(|p| p.life < p.max_life);
@@ -1267,9 +1352,8 @@ impl Game {
         }
         for f in &self.frost_fields {
             let normal = globe_normal(f.pos);
-            for (e, n) in self.enemies.iter_mut().zip(&self.aura_normals) {
-                if n.distance_squared(normal) * GLOBE_RADIUS.powi(2) < (f.radius + e.radius).powi(2)
-                    && globe_distance(e.pos, f.pos) < f.radius + e.radius {
+            for (e, (n, _)) in self.enemies.iter_mut().zip(&self.aura_normals) {
+                if within_arc(n.distance_squared(normal), f.radius + e.radius) {
                     e.slow_timer = e.slow_timer.max(FROST_SLOW_DURATION);
                 }
             }
@@ -1279,26 +1363,29 @@ impl Game {
         // XP gem collection — magnetize nearby gems, swept-collect touching ones.
         let magnet_radius = self.gem_magnet_radius();
         let magnet_speed = self.gem_magnet_speed();
-        let mut prev_gem_pos: Vec<Vec2> = Vec::with_capacity(self.gems.len());
-        for g in &mut self.gems {
-            prev_gem_pos.push(g.pos);
-            g.life += dt;
-            let to_player = nearest_globe_delta(g.pos, self.player.pos);
-            let dist = to_player.length();
-            if dist < magnet_radius {
-                let dir = to_player.normalize_or_zero();
-                move_on_globe(&mut g.pos, dir * magnet_speed * dt);
-            }
-        }
-        // Collect gems along relative swept capsule between player & gem motion.
         let mut collected_xp: u32 = 0;
         let mut collected_count: u32 = 0;
-        let mut gem_idx = 0usize;
-        self.gems.retain(|g| {
-            let prev_g = prev_gem_pos[gem_idx];
-            gem_idx += 1;
-            let rel_start = prev_player_frame.delta_to(prev_g);
-            let rel_end = self.player_frame.delta_to(g.pos);
+        // Sweep each gem immediately after moving it. One pass and no copy of
+        // the entire gem field, even when a harvest pulls thousands at once.
+        self.gems.retain_mut(|g| {
+            g.life += dt;
+            let prev = g.pos;
+            let normal = globe_normal(prev);
+            // Chord length bounds geodesic distance from below.
+            if normal.distance_squared(self.player_frame.normal) * GLOBE_RADIUS.powi(2)
+                < magnet_radius * magnet_radius
+            {
+                let to_player = nearest_globe_delta(prev, self.player.pos);
+                if to_player.length_squared() < magnet_radius * magnet_radius {
+                    move_on_globe(&mut g.pos, to_player.normalize_or_zero() * magnet_speed * dt);
+                }
+            }
+            let rel_start = prev_player_frame.delta_to_normal(normal);
+            let rel_end = if prev == g.pos {
+                self.player_frame.delta_to_normal(normal)
+            } else {
+                self.player_frame.delta_to(g.pos)
+            };
             if capsule_circle_intersect(
                 rel_start,
                 rel_end,
@@ -1309,10 +1396,8 @@ impl Game {
                 collected_xp += g.value;
                 collected_count += 1;
                 false
-            } else if g.life >= GEM_LIFETIME {
-                false // expired
             } else {
-                true
+                g.life < GEM_LIFETIME
             }
         });
         if collected_xp > 0 {
@@ -1329,39 +1414,37 @@ impl Game {
         let kills_before_frame = self.kills_total;
         let mut cascade_depth: u32 = 0;
         loop {
-            let mut dying: Vec<usize> = (0..self.enemies.len())
-                .filter(|&i| self.enemies[i].hp <= 0.0)
-                .collect();
-            if dying.is_empty() {
+            // Scan backwards so every swapped-in tail entry was already
+            // checked. Resolve a whole generation before any death procs;
+            // ray queries must ignore every enemy killed by the same volley.
+            for i in (0..self.enemies.len()).rev() {
+                if self.enemies[i].hp <= 0.0 {
+                    self.dead_enemies.push(self.enemies.swap_remove(i));
+                }
+            }
+            if self.dead_enemies.is_empty() {
                 break;
             }
-            dying.sort_unstable_by(|a, b| b.cmp(a));
-            let mut dead_enemies = Vec::with_capacity(dying.len());
-            for i in dying {
-                let dead = self.enemies.swap_remove(i);
-                dead_enemies.push(dead);
-            }
             self.mark_spatial_dirty();
-            for dead in &dead_enemies {
-                self.on_enemy_death(
-                    dead.pos,
-                    dead.kind,
-                    cascade_depth,
-                    dead.no_xp,
-                    dead.slow_timer > 0.0,
-                    dead.mini_boss,
-                    dead.prism_mark_timer > 0.0,
-                    dead.link_id,
-                );
+            let mut deaths = std::mem::take(&mut self.dead_enemies);
+            for dead in deaths.drain(..) {
+                self.on_enemy_death(&dead, cascade_depth);
             }
+            self.dead_enemies = deaths;
             cascade_depth += 1;
             // Resolve the last generation for XP and kill credit. At the
             // depth limit on_enemy_death no longer emits cascade rays.
         }
         let kills_this_frame = self.kills_total.saturating_sub(kills_before_frame);
-        if kills_this_frame >= 6 {
-            self.hit_stop_pulse = self.hit_stop_pulse.max(0.42);
-            self.screen_flash = self.screen_flash.max(0.24);
+        // Don't let sustained kills re-arm slow motion or camera shake on
+        // every frame. Save late hit-stop for bosses, skill shots and rifts.
+        if kills_this_frame >= 6 && self.time >= self.next_burst_fx {
+            self.next_burst_fx = self.time + 0.85;
+            self.shake_amount = self.shake_amount.max(1.8);
+            if self.swarm_pressure() < 0.45 {
+                self.hit_stop_pulse = self.hit_stop_pulse.max(0.42);
+                self.screen_flash = self.screen_flash.max(0.18);
+            }
         }
         self.reconcile_boss_trial();
         if self
@@ -1377,26 +1460,29 @@ impl Game {
         // Survival bonus (skipped once player chooses Endless Mode).
         if !self.endless_mode && self.time >= session_length && !self.dead {
             self.dead = true;
-            if rush {
-                // Credit a last-second kill even if its death animation hasn't finished.
-                if self.boss.as_ref().is_some_and(|b| b.state == BossState::Dying) {
-                    self.finish_boss_death();
-                }
-                self.leveling_up = false;
+            // Credit a last-second kill even if the animation is unfinished.
+            if self.boss.as_ref().is_some_and(|b| b.state == BossState::Dying) {
+                self.finish_boss_death();
             }
+            self.leveling_up = false;
             self.score = self.compute_score() + 500; // survival bonus
             self.build_draw_buffers();
             return;
         }
 
-        // Particles.
-        for p in &mut self.particles {
+        // Expiring particles never reach the renderer. Discard them before
+        // doing the relatively expensive geodesic velocity transport.
+        let drag = (1.0 - 2.2 * dt).max(0.0);
+        self.particles.retain_mut(|p| {
             p.life += dt;
+            if p.life >= p.max_life {
+                return false;
+            }
             let step = p.vel * dt;
             move_on_globe_transport(&mut p.pos, &mut p.vel, step);
-            p.vel *= (1.0 - 2.2 * dt).max(0.0);
-        }
-        self.particles.retain(|p| p.life < p.max_life);
+            p.vel *= drag;
+            true
+        });
 
         // Keep live HUD score current during the run.
         self.score = self.compute_score();

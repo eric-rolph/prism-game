@@ -230,6 +230,33 @@ impl Game {
     }
 
     // Zero-copy instance buffers.
+    pub fn salvo_count(&self) -> usize {
+        self.inner.salvo_count()
+    }
+    pub fn salvo_offset(&self, lane: usize) -> f32 {
+        self.inner.salvo_lane(lane).0
+    }
+    pub fn salvo_angle(&self, lane: usize) -> f32 {
+        self.inner.salvo_lane(lane).1
+    }
+    pub fn salvo_progress(&self) -> f32 {
+        self.inner.salvo_progress()
+    }
+    pub fn salvo_width(&self) -> f32 {
+        self.inner.salvo_width()
+    }
+    pub fn squads_ptr(&self) -> *const f32 {
+        self.inner.squad_data().as_ptr().cast()
+    }
+    pub fn squads_len(&self) -> usize {
+        self.inner.squad_data().len()
+    }
+    pub fn squad_width(&self) -> usize {
+        self.inner.squad_width()
+    }
+    pub fn pressure(&self) -> f32 {
+        self.inner.pressure()
+    }
     pub fn circles_ptr(&self) -> *const CircleInstance {
         self.inner.circles().as_ptr()
     }

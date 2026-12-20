@@ -205,11 +205,14 @@ impl Game {
         for i in 0..beam_count {
             let a = base + i as f32 * std::f32::consts::TAU / beam_count as f32;
             let dir = Vec2::new(a.cos(), a.sin());
-            let end = tangent_endpoint_on_globe(pos, dir * reach);
+            let offset = dir * reach;
+            let end = tangent_endpoint_on_globe(pos, offset);
             let thickness = 1.8 + arc_level as f32 * 0.12;
-            for e in &mut self.enemies {
+            self.ensure_spatial_grid();
+            combat::visit_disk(&self.spatial, self.player.pos, pos, reach + thickness * 0.5, |idx, p| {
+                let e = &mut self.enemies[idx];
                 if e.hp > 0.0
-                    && capsule_circle_intersect_globe(pos, end, thickness * 0.5, e.pos, e.radius)
+                    && capsule_circle_intersect(Vec2::ZERO, offset, thickness * 0.5, p, e.radius)
                 {
                     e.hp -= damage;
                     if static_freeze {
@@ -217,7 +220,7 @@ impl Game {
                     }
                     self.hit_flash_positions.push(e.pos);
                 }
-            }
+            });
             self.damage_boss_with_secondary_beam(pos, end, thickness * 0.5, damage * 0.45);
             self.beams.push(Beam {
                 start: pos,
@@ -282,26 +285,28 @@ impl Game {
         let max_chains = 2 + level as usize + self.surge_tier() as usize + if storm_front { 2 } else { 0 };
         let chain_range = ARC_CHAIN_RANGE + level as f32 * 18.0 + self.surge_tier() as f32 * 16.0;
         let mut from = self.player.pos;
-        let mut used: Vec<usize> = Vec::new();
-        let mut hits: Vec<(usize, Vec2, Vec2)> = Vec::new();
-
+        self.ensure_spatial_grid();
+        let mut used: Vec<usize> = Vec::with_capacity(max_chains);
+        let mut hits: Vec<(usize, Vec2, Vec2)> = Vec::with_capacity(max_chains);
         for _ in 0..max_chains {
-            let next = self
-                .enemies
-                .iter()
-                .enumerate()
-                .filter(|(idx, e)| e.hp > 0.0 && !used.contains(idx))
-                .map(|(idx, e)| {
-                    let target = nearest_globe_pos(from, e.pos);
-                    let dist_sq = (target - from).length_squared();
-                    (idx, target, dist_sq)
-                })
-                .filter(|(_, _, dist_sq)| *dist_sq <= chain_range * chain_range)
-                .min_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
-
-            let Some((idx, target, _)) = next else {
+            let frame = GlobeFrame::from_pos(from);
+            // Chord length is monotonic in arc distance. Test membership
+            // only for improving candidates, then project a single winner.
+            let mut best = None;
+            let mut best_sq = f32::INFINITY;
+            for (idx, e) in self.enemies.iter().enumerate() {
+                let d = self.spatial.normal(idx).distance_squared(frame.normal);
+                if d < best_sq && e.hp > 0.0 && !used.contains(&idx) {
+                    best_sq = d;
+                    best = Some(idx);
+                }
+            }
+            let Some(idx) = best else { break };
+            let offset = frame.delta_to_normal(self.spatial.normal(idx));
+            if offset.length_squared() > chain_range * chain_range {
                 break;
-            };
+            }
+            let target = from + offset;
             used.push(idx);
             hits.push((idx, from, target));
             from = target;

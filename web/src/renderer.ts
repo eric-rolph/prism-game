@@ -8,6 +8,7 @@
 // Includes full WebGL context-loss & automatic restoration recovery, plus
 // configurable visual FX intensity ('high' | 'balanced' | 'reduced').
 
+import { FlightBudget, Flights, flightVao, FLIGHT_VERT, FLIGHT_FRAG, SQUAD_STRIDE } from './fleet.js';
 import {
   BEAM_FRAG,
   BEAM_VERT,
@@ -55,6 +56,15 @@ export class Renderer {
   private halfFloat = false;
   private contextLost = false;
   private quality: VisualQuality = 'high';
+
+  private flightProg!: WebGLProgram;
+  private flightStream!: WebGLBuffer;
+  private flightVao!: WebGLVertexArrayObject;
+  private flightView!: WebGLUniformLocation | null;
+  private flightLod!: WebGLUniformLocation | null;
+  private budget = new FlightBudget();
+  public spriteCount = 0;
+  public peakSprites = 0;
 
   private gridProg!: WebGLProgram;
   private circleProg!: WebGLProgram;
@@ -165,6 +175,16 @@ export class Renderer {
 
   public setQuality(q: VisualQuality): void {
     this.quality = q;
+    this.budget.reset();
+  }
+
+  public resetStats(): void {
+    this.spriteCount = this.peakSprites = 0;
+    this.budget.reset();
+  }
+
+  public sampleFrame(seconds: number): void {
+    this.budget.sample(seconds);
   }
 
   public getQuality(): VisualQuality {
@@ -181,6 +201,11 @@ export class Renderer {
     const gl = this.gl;
     this.halfFloat = gl.getExtension('EXT_color_buffer_float') !== null;
 
+    this.flightProg = this.buildProgram(FLIGHT_VERT, FLIGHT_FRAG);
+    this.flightStream = gl.createBuffer()!;
+    this.flightVao = flightVao(gl, this.flightStream);
+    this.flightView = gl.getUniformLocation(this.flightProg, 'u_view');
+    this.flightLod = gl.getUniformLocation(this.flightProg, 'u_lod');
     this.gridProg = this.buildProgram(FULLSCREEN_VERT, GRID_FRAG);
     this.circleProg = this.buildProgram(CIRCLE_VERT, CIRCLE_FRAG);
     this.beamProg = this.buildProgram(BEAM_VERT, BEAM_FRAG);
@@ -446,6 +471,7 @@ export class Renderer {
     arenaRadius: number,
     fx: RenderFxParams,
     camBasis?: readonly [number, number, number, number, number, number, number, number, number],
+    flights?: Flights,
   ): void {
     if (this.contextLost || pixelW < 2 || pixelH < 2) return;
     const gl = this.gl;
@@ -533,13 +559,26 @@ export class Renderer {
       gl.bindBuffer(gl.ARRAY_BUFFER, this.beamInstanceBuf);
       gl.bufferData(
         gl.ARRAY_BUFFER,
-        beamData.subarray(0, beamCount * BEAM_STRIDE_FLOATS),
-        gl.STREAM_DRAW,
+        beamData, gl.STREAM_DRAW, 0, beamCount * BEAM_STRIDE_FLOATS,
       );
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, beamCount);
     }
 
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    this.spriteCount = circleCount;
+    if (flights && flights.count > 0) {
+      const detail = this.quality === 'high' ? 1 : this.quality === 'balanced' ? .5 : .18;
+      const width = this.budget.width(flights.count, flights.width, detail);
+      gl.useProgram(this.flightProg);
+      gl.uniform4f(this.flightView, 2/viewW, -2/viewH, shake[0], shake[1]);
+      gl.uniform2f(this.flightLod, sceneW/viewW, width);
+      gl.bindVertexArray(this.flightVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.flightStream);
+      gl.bufferData(gl.ARRAY_BUFFER, flights.data, gl.STREAM_DRAW, 0, flights.count * SQUAD_STRIDE);
+      gl.drawArraysInstanced(gl.POINTS, 0, width, flights.count);
+      this.spriteCount += width * flights.count;
+    }
+    this.peakSprites = Math.max(this.peakSprites, this.spriteCount);
     if (circleCount > 0) {
       gl.useProgram(this.circleProg);
       gl.uniform2f(this.uCircleRes, viewW, viewH);
@@ -556,8 +595,7 @@ export class Renderer {
       gl.bindBuffer(gl.ARRAY_BUFFER, this.circleInstanceBuf);
       gl.bufferData(
         gl.ARRAY_BUFFER,
-        circleData.subarray(0, circleCount * CIRCLE_STRIDE_FLOATS),
-        gl.STREAM_DRAW,
+        circleData, gl.STREAM_DRAW, 0, circleCount * CIRCLE_STRIDE_FLOATS,
       );
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, circleCount);
     }

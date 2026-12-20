@@ -105,9 +105,26 @@ impl Game {
     fn fusion_target(&mut self, from: Vec2, cluster: bool, skip: f32) -> Option<Vec2> {
         self.ensure_spatial_grid();
         let local = nearest_globe_delta(self.player.pos, from);
+        let reach = (self.screen_size.y * 0.64).clamp(365.0, 610.0);
+        let boss = || {
+            self.boss
+                .as_ref()
+                .filter(|b| {
+                    b.state == BossState::Active
+                        && b.hp > 0.0
+                        && (skip..reach).contains(&globe_distance(from, b.pos))
+                })
+                .map(|b| b.pos)
+        };
+        if !cluster {
+            return self.spatial.nearest(local, |i| {
+                let d = self.spatial.local_pos(i).distance_squared(local);
+                self.enemies[i].hp > 0.0 && d >= skip * skip && d <= reach * reach
+            }).map(|i| self.enemies[i].pos).or_else(boss);
+        }
+
         let mut sectors = [None; 12];
         let mut best = [f32::MAX; 12];
-        let reach = (self.screen_size.y * 0.64).clamp(365.0, 610.0);
         for (i, e) in self.enemies.iter().enumerate() {
             if e.hp <= 0.0 {
                 continue;
@@ -117,11 +134,7 @@ impl Game {
             if d < skip * skip || d > reach * reach {
                 continue;
             }
-            let sector = if cluster {
-                (((p.y.atan2(p.x) + PI) * (12.0 / TAU)) as usize).min(11)
-            } else {
-                0
-            };
+            let sector = (((p.y.atan2(p.x) + PI) * (12.0 / TAU)) as usize).min(11);
             if d < best[sector] {
                 sectors[sector] = Some(i);
                 best[sector] = d;
@@ -132,30 +145,19 @@ impl Game {
         for i in sectors.into_iter().flatten() {
             let p = self.spatial.local_pos(i);
             let mut value = -p.distance(local) * 0.011;
-            if cluster {
-                self.spatial.query_circle(p, 106.0, |k| {
-                    if self.enemies[k].hp > 0.0
-                        && p.distance_squared(self.spatial.local_pos(k)) < 106.0 * 106.0
-                    {
-                        value += 1.0;
-                    }
-                });
-            }
+            self.spatial.query_circle(p, 106.0, |k| {
+                if self.enemies[k].hp > 0.0
+                    && p.distance_squared(self.spatial.local_pos(k)) < 106.0 * 106.0
+                {
+                    value += 1.0;
+                }
+            });
             if value > score {
                 selection = Some(self.enemies[i].pos);
                 score = value;
             }
         }
-        selection.or_else(|| {
-            self.boss
-                .as_ref()
-                .filter(|b| {
-                    b.state == BossState::Active
-                        && b.hp > 0.0
-                        && (skip..reach).contains(&globe_distance(from, b.pos))
-                })
-                .map(|b| b.pos)
-        })
+        selection.or_else(boss)
     }
 
     fn fusion_power(&self) -> f32 {
@@ -411,11 +413,18 @@ impl Game {
         // Integrate an inward and a tangential component, with a softer core.
         // The local tangent is evaluated at each enemy so it works over poles.
         let mut moved = false;
-        for e in &mut self.enemies {
+        let center = globe_normal(well.pos);
+        let cached = !self.spatial_dirty && self.spatial_count == self.enemies.len();
+        for (i, e) in self.enemies.iter_mut().enumerate() {
             if e.hp <= 0.0 {
                 continue;
             }
-            let inward = nearest_globe_delta(e.pos, well.pos);
+            let n = if cached { self.spatial.normal(i) } else { globe_normal(e.pos) };
+            if n.distance_squared(center) * GLOBE_RADIUS.powi(2) > (well.radius + e.radius).powi(2) {
+                continue;
+            }
+            let frame = GlobeFrame::from_pos(e.pos);
+            let inward = frame.delta_to_normal(center);
             let d = inward.length();
             if d > well.radius + e.radius || d < 1.0 {
                 continue;
@@ -424,9 +433,9 @@ impl Game {
             let drift = (flow * (193.0 + level * 62.0) + flow.perp() * 168.0) * step;
             let travel = drift.clamp_length_max(d * 0.66);
             if matches!(e.state, EnemyState::Formation { .. }) {
-                move_on_globe_transport(&mut e.pos, &mut e.charge_dir, travel);
+                frame.move_transport(&mut e.pos, &mut e.charge_dir, travel);
             } else {
-                move_on_globe(&mut e.pos, travel);
+                e.pos = frame.endpoint(travel);
             }
             e.slow_timer = e.slow_timer.max(0.36);
             moved = true;

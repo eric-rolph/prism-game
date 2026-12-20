@@ -285,6 +285,6 @@ impl Game {
     pub(super) fn compute_score(&self) -> u32 {
         let time_bonus = (self.time / 10.0) as u32;
         self.kills_total + self.rank * 5 + time_bonus + self.boss_kills * 500
-            + self.rush_links() * RIFT_BONUS
+            + self.rush_links() * RIFT_BONUS + u32::from(self.void_cleared) * 500
     }
 }

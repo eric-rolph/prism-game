@@ -52,15 +52,15 @@ fn a_dive_leads_the_pilot_then_commits_to_a_fixed_course() {
     drone.state_timer = 1.25;
     for _ in 0..40 {
         let v = drone.charge_dir;
-        steer(drone, 1, Vec2::Y * 100.0, DT);
+        steer(drone, 1, globe_normal(Vec2::Y * 100.0), DT);
         assert!(v.distance(drone.charge_dir) < drone.speed * 0.07);
     }
     assert!(drone.charge_dir.y > drone.speed * 0.25);
     drone.state_timer = 2.15;
     let mut other = drone.clone();
     for _ in 0..60 {
-        steer(drone, 1, Vec2::Y * 100.0, DT);
-        steer(&mut other, 1, -Vec2::Y * 100.0, DT);
+        steer(drone, 1, globe_normal(Vec2::Y * 100.0), DT);
+        steer(&mut other, 1, globe_normal(-Vec2::Y * 100.0), DT);
     }
     assert_eq!(drone.pos, other.pos);
 }
@@ -102,6 +102,7 @@ fn rush_escorts_vary_by_attack_and_relent_on_low_hull() {
         (Pattern::Ring, EnemyKind::Anchor),
     ] {
         for (hp, expected) in [(90.0, true), (25.0, false)] {
+            g.time += 2.0; // Wait for the next escort slot.
             g.enemies.clear();
             g.player.hp = hp;
             g.launch_formation(
@@ -112,6 +113,7 @@ fn rush_escorts_vary_by_attack_and_relent_on_low_hull() {
                     count: 160,
                 },
                 0.7,
+                8,
             );
             assert_eq!(g.enemies.iter().any(|e| e.kind == kind), expected);
             assert_eq!(g.enemies.len(), 160);
@@ -129,12 +131,88 @@ fn offscreen_retreat_preserves_pending_deaths_and_has_no_kill_credit() {
         e.state_timer = LAST_PASS + 0.5;
     }
     g.enemies[0].hp = 0.0;
+    g.time += LAST_PASS + 0.5;
     g.rebuild_spatial_grid();
     assert_eq!(g.remaining_drones(), 1);
     assert!(g.spatial_dirty);
     assert_eq!(g.enemies[0].hp, 0.0);
     assert_eq!(g.kills_total(), 0);
     assert!(g.gems.is_empty());
+}
+
+#[test]
+fn pressure_rises_even_without_upgrades_and_endless_stays_bounded() {
+    for rush in [false, true] {
+        let mut g = Game::new(1280.0, 720.0, 42);
+        if rush {
+            g.enable_rush();
+        }
+        let duration = if rush { RUSH_LENGTH } else { SESSION_LENGTH };
+        let mut previous = (0, 0, f32::MAX, 0.0);
+        for step in 0..=10 {
+            g.time = (duration * (step as f32 / 10.0)).max(FIRST_PASS);
+            g.wave = (g.time / if rush { RUSH_WAVE } else { WAVE_DURATION }) as u32;
+            g.enemies.clear();
+            g.spawn_directed_wave(DT, false);
+            let cap = g.formation_capacity().min(g.enemy_cap_for_wave());
+            let cadence = g.swarms.next - g.time;
+            let hull = g
+                .enemies
+                .iter()
+                .filter(|e| matches!(e.state, EnemyState::Formation { .. }))
+                .map(|e| e.hp)
+                .fold(f32::MAX, f32::min);
+            assert!(g.enemies.len() > previous.0 && cap > previous.1);
+            assert!(cadence < previous.2 && hull > previous.3 && hull < f32::MAX);
+            assert!(g.enemies.len() <= MAX_PACK + 1 && g.enemies.len() <= cap);
+            previous = (g.enemies.len(), cap, cadence, hull);
+        }
+        assert_eq!(g.swarm_pressure(), 1.0);
+        assert!(g.formation_capacity() > 2400);
+        if !rush {
+            let cap = g.formation_capacity();
+            g.endless_mode = true;
+            g.time += 300.0;
+            let peak = g.formation_capacity();
+            assert!(peak > cap && peak <= MAX_ENEMIES);
+            g.time += 3600.0;
+            assert_eq!(g.formation_capacity(), peak);
+        }
+    }
+}
+
+#[test]
+fn final_front_refills_around_boss_without_flooding_xp_or_eliminating_lanes() {
+    let mut g = Game::new(1280.0, 720.0, 19);
+    g.enable_rush();
+    g.time = RUSH_LENGTH - 6.0;
+    g.wave = 14;
+    g.update_rush_boss_window();
+    assert!(g.boss.is_some());
+    let mut max_batch = 0;
+    for _ in 0..180 {
+        let n = g.enemies.len();
+        g.spawn_directed_wave(DT, false);
+        max_batch = max_batch.max(g.enemies.len() - n);
+        assert!(g.enemies.len() <= g.enemy_cap_for_wave());
+        g.time += DT;
+    }
+    assert!(max_batch <= MAX_PACK + 1);
+    assert!(g.enemies.len() > 2000);
+    let drones = g
+        .enemies
+        .iter()
+        .filter(|e| matches!(e.state, EnemyState::Formation { .. }));
+    let total = drones.clone().count();
+    assert!(drones.clone().filter(|e| !e.no_xp).count() < total / 16);
+    assert!(drones.clone().filter(|e| e.color[1] > 0.55).count() > total / 10);
+    assert!(drones
+        .clone()
+        .all(|e| e.radius >= 11.0 && e.spawn_hp == e.hp));
+    assert!(
+        g.swarms.sequence <= 3,
+        "successive waves should share escape lanes"
+    );
 }
 
 // Reproducible playtest pilot. Pin a recipe through the same API as the player,
@@ -185,6 +263,67 @@ fn draft(g: &mut Game) {
     }
 }
 
+/// Fast, repeatable pressure sample. Start just after the last boss and
+/// measure the same 10 seconds of incoming formations with both ascension
+/// trees. Excludes browser presentation time and intentionally skips aiming.
+#[test]
+#[ignore = "profiles late-game combat and draw buffer generation"]
+fn swarm_finale_profile() {
+    use std::time::Instant;
+    for (branch, glass, moving) in [
+        (1, false, true),
+        (2, true, true),
+        (1, true, false),
+        (2, false, false),
+    ] {
+        let mut g = Game::new(1280., 720., 1337);
+        g.enable_rush();
+        g.time = RUSH_LENGTH - 10.0;
+        g.void_prism_spawned = true;
+        g.boss_kills = 3;
+        g.rank = 36;
+        for id in 0..4 {
+            for slot in 0..3 {
+                let ingredient = g.fusion_ingredient(id, slot);
+                g.inventory.levels[ingredient as usize] = 3;
+            }
+            g.loot.branches[id as usize] = branch;
+        }
+        if glass {
+            g.accept_artifact(loot::Artifact::BlackGlass as u8);
+        }
+        g.accept_artifact(loot::Artifact::StolenHour as u8);
+        g.accept_artifact(loot::Artifact::IceNine as u8);
+        let mut frames = Vec::new();
+        let mut near = 0;
+        for frame in 0..600 {
+            if g.is_dead() {
+                break;
+            }
+            while g.is_leveling_up() {
+                draft(&mut g);
+            }
+            if moving && frame % 6 == 0 {
+                let dir = Vec2::from_angle(g.time * 1.1);
+                g.set_input(dir.x, dir.y);
+                g.set_dash_input(frame % 126 == 0);
+            }
+            let t = Instant::now();
+            g.update(DT);
+            frames.push(t.elapsed().as_micros());
+            near = near.max(
+                g.enemies
+                    .iter()
+                    .filter(|e| g.player_frame.delta_to(e.pos).length() < 128.0)
+                    .count(),
+            );
+        }
+        frames.sort_unstable();
+        let micros = |p: usize| frames[(frames.len() - 1) * p / 100];
+        println!("branch={branch} glass={glass} moving={moving} frames={} kills={} peak={} within128={} taken={:?} p50/p95/p99/peak us={}/{}/{}/{}", frames.len(),g.kills_total,g.max_enemies_observed,near,g.damage_by_source,micros(50),micros(95),micros(99),micros(100));
+    }
+}
+
 /// cargo test --release swarm_pilot -- --ignored --nocapture
 #[test]
 #[ignore = "cross-mode balance and performance sample"]
@@ -217,7 +356,22 @@ fn swarm_pilot() {
                 draft(&mut g);
             }
             // Steer toward open routes, then orbit as close as the crowd allows.
-            if frame % 8 == 0 {
+            if g.boss_trial_phase() == 1 {
+                let zone = g.boss_sanctuary(0);
+                let radius = if zone.inner > 0.0 {
+                    (zone.inner + zone.radius) * 0.5
+                } else {
+                    0.0
+                };
+                let dir = zone.center.normalize_or_zero() * (zone.center.length() - radius);
+                let steer = if g.boss_trial_safe() {
+                    Vec2::ZERO
+                } else {
+                    dir.normalize_or_zero()
+                };
+                g.set_input(steer.x, steer.y);
+                g.set_dash_input(g.boss_trial_left() < 0.07 && !g.boss_trial_safe());
+            } else if frame % 8 == 0 {
                 let mut dir = Vec2::from_angle(g.time * 1.14);
                 if let Some(boss) = &g.boss {
                     let to = g.player_frame.delta_to(boss.pos);
@@ -267,6 +421,18 @@ fn swarm_pilot() {
             let start = Instant::now();
             g.update(DT);
             samples.push(start.elapsed().as_micros());
+            if frame % (if rush { 900 } else { 4500 }) == 0 {
+                println!(
+                    "  t={:.1} rank={} hp={:.1} kills={} enemies={} peak={} dt={}us",
+                    g.time,
+                    g.rank,
+                    g.player.hp,
+                    g.kills_total,
+                    g.enemies.len(),
+                    g.max_enemies_observed,
+                    samples.last().unwrap()
+                );
+            }
             peak_kills = peak_kills.max(g.kills_total - last_kills);
             last_kills = g.kills_total;
             max_gems = max_gems.max(g.gems.len());
