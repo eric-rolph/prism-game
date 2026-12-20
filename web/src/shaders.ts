@@ -860,98 +860,6 @@ vec3 stars(vec2 p, float period, float brightness) {
   return tint * (brightness * light * star.z * star.z);
 }
 
-// Spherical gas giant with a tilted particulate ring. The same plane is used
-// both for the visible ellipse and for projecting its shadow onto the planet.
-float iceRings(float radial) {
-  float fine = 0.59 + 0.25 * sin(81.0 * radial + sin(radial * 34.0)) + 0.16 * cos(114.0 * radial);
-  float dust = smoothstep(1.14, 1.28, radial) * (1.0 - smoothstep(1.42, 1.57, radial));
-  float belt = smoothstep(1.586, 1.61, radial) * (1.0 - smoothstep(1.67, 1.78, radial));
-  return (dust + 0.65 * belt) * fine + 0.42 * exp(-abs(radial - 1.825) * 180.0);
-}
-
-vec3 giant(vec3 bg, vec2 screen, vec3 ocean, vec3 dawn) {
-  float radius = min(u_resolution.y * 0.267, u_resolution.x * 0.26);
-  // Rays through the ring are evaluated in a basis aligned with the equator.
-  float orbit = u_time * 0.018;
-  vec2 center = u_resolution * vec2(0.348, -0.245);
-  center += vec2(0.56 * sin(orbit), 0.27 * sin(orbit * 1.57)) * radius;
-  center -= sin(u_drift / 1360.0) * radius * 0.24;
-  vec2 raw = (screen - center) / radius;
-  float r2 = dot(raw, raw);
-  if (r2 > 6.25) return bg;
-  float tilt = 0.39 + 0.14 * sin(orbit);
-  vec2 p = mat2(cos(tilt), sin(tilt), -sin(tilt), cos(tilt)) * raw;
-  float k = 0.273 + 0.073 * sin(orbit * 1.23);
-  vec3 axis = vec3(0.0, -sqrt(1.0 - k * k), k);
-  vec3 sun = normalize(vec3(-0.85, -0.39, -0.68 + 0.26 * sin(orbit)));
-  float d = sqrt(r2);
-  float limb = d - 1.0;
-  float incidence = max(0.0, dot(normalize(sun.xy), p / max(0.001, d)));
-  vec3 air = mix(ocean, dawn, incidence * incidence);
-  vec3 col = bg;
-  if (d <= 1.01) {
-    vec3 n = vec3(p, sqrt(max(0.0, 1.0 - r2)));
-    float y = dot(n, axis);
-    float x = atan(n.x, dot(n, vec3(0.0, k, -axis.y)) + 1e-8);
-    vec2 uv = vec2(x * 0.159155 + 0.35 + u_time * 0.00165, y);
-    vec4 flow = textureLod(u_nebula, uv * vec2(1.0, 0.53), 0.28);
-    float jet = y + 0.13 * (flow.g - 0.5) + 0.034 * flow.r;
-    vec4 cloud = textureLod(u_nebula, vec2(uv.x * 2.0 - u_time * 0.0011, jet * 2.42), 0.0);
-    float storms = 0.57 * cloud.b + 0.85 * flow.r + 0.35 * cloud.a;
-    float stripe = 0.5 + 0.5 * sin(jet * 41.0 + 0.85 * sin(y * 24.0) + cloud.r);
-    float weather = (0.23 + 0.76 * stripe) * storms * storms;
-    float diffuse = max(0.0, dot(n, sun));
-    float shadowT = -y / dot(axis, sun);
-    if (shadowT > 0.0) diffuse *= 1.0 - 0.70 * iceRings(length(n + sun * shadowT));
-    vec3 rock = mix(vec3(0.002, 0.004, 0.012), ocean * 0.042, weather);
-    rock += ocean * (0.054 + 0.28 * weather) * diffuse;
-    rock += mix(ocean, dawn, 0.34) * diffuse * diffuse * (0.23 + cloud.g * 0.44);
-    float haze = pow(max(0.0, 1.0 - n.z), 3.8);
-    rock += air * haze * (0.062 + 0.56 * incidence);
-    col = mix(rock, bg, smoothstep(-0.005, 0.005, limb));
-  }
-
-  // The planet eclipses the far side of its rings, and casts a long shadow
-  // over the near side. Ring scattering brightens toward the light source.
-  float radial = length(vec2(p.x, p.y / k));
-  if (radial > 1.02 && radial < 1.92 && (p.y > 0.0 || d > 1.0)) {
-    vec3 particle = vec3(p, -p.y * axis.y / k);
-    float shadow = length(particle + max(-dot(particle, sun), 0.0) * sun);
-    float backlit = 0.31 + 0.56 * incidence;
-    float rings = iceRings(radial) * backlit * (0.07 + 0.93 * smoothstep(0.95, 1.16, shadow));
-    col += mix(ocean, dawn, 0.48) * rings * 0.23;
-  }
-  float corona = exp(-abs(limb) * 18.0) + 0.22 * exp(-abs(limb) * 4.2);
-  float edge = exp(-abs(limb) * 175.0);
-  col += air * (0.13 * corona + edge * 0.71) * (0.11 + incidence * incidence);
-  vec2 source = mat2(cos(tilt), -sin(tilt), sin(tilt), cos(tilt)) * normalize(sun.xy);
-  vec2 flare = raw - source;
-  float shaft = exp(-abs(flare.y) * 127.0 - abs(flare.x) * 4.2);
-  float diff = exp(-abs(flare.x * 0.74 - flare.y * 0.68) * 154.0 - length(flare) * 14.0);
-  col += dawn * (0.64 * exp(-length(flare) * 10.2) + shaft * 0.48);
-  col += vec3(1.14, 1.05, 0.93) * (diff * 0.55 + exp(-dot(flare, flare) * 950.0));
-  return mix(bg, col, 1.0 - smoothstep(2.0, 2.50, d));
-}
-
-vec3 satellite(vec3 bg, vec2 screen, vec3 dawn) {
-  float radius = min(u_resolution.x, u_resolution.y) * 0.084;
-  vec2 center = u_resolution * vec2(-0.323, 0.229);
-  center += vec2(0.81 * sin(u_time * 0.035), 0.66 * sin(u_time * 0.056)) * radius;
-  vec2 q = (screen - center) / radius + 0.75 * sin(u_drift / 1160.0);
-  float d = length(q);
-  if (d > 1.82) return bg;
-  vec3 n = vec3(q, sqrt(max(0.0, 1.0 - d * d)));
-  vec3 sun = normalize(vec3(0.82, -0.50, -0.67));
-  vec4 surface = textureLod(u_nebula, n.xy * 0.29 + n.z * 0.135 + 0.62, 0.0);
-  float diffuse = max(0.0, dot(n, sun));
-  float stone = surface.x * surface.y + surface.z * 0.27 + 0.18 * surface.w + 0.10;
-  vec3 moon = vec3(0.002, 0.002, 0.007) + dawn * 0.72 * stone * stone * diffuse;
-  moon += vec3(0.006, 0.008, 0.018) * stone;
-  float limb = abs(d - 1.0);
-  float light = exp(-limb * 33.0) + 0.17 * exp(-limb * 5.0);
-  return mix(moon, bg, smoothstep(0.984, 1.014, d)) + dawn * (0.015 + 0.24 * diffuse) * light;
-}
-
 vec3 starfield(vec2 screen) {
   // The light source cools and heats over the course of a run.
   float heat = clamp(0.22 * (1.0 - cos(u_time * 0.071)) + u_intensity * 0.31 + u_boss_mood * 0.78, 0.0, 1.0);
@@ -989,8 +897,6 @@ vec3 starfield(vec2 screen) {
   space += stars(screen + u_drift * 0.063, 12.0, 0.053 + glow * 0.81);
   space += stars(screen + u_drift * 0.135, 39.0, 0.22 + glow * 0.36);
   if (u_detail > 0.5) {
-    space = giant(space, screen, ocean, dawn);
-    space = satellite(space, screen, dawn);
     space += stars(screen + u_drift * 0.30, 86.0, 0.44);
   }
   return space;
