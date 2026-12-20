@@ -11,6 +11,16 @@ function hold(budget, seconds, fps, backlog = 0, quality = 'high') {
 }
 
 describe('Independent swarm pressure', () => {
+  it('backs off within half a second at extreme density and restores load in steps', () => {
+    const budget = new SwarmBudget();
+    hold(budget, 11, 120);
+    const down = hold(budget, .55, 50);
+    assert.ok(down < MAX_SWARM * .92);
+    const recovering = hold(budget, .95, 120);
+    assert.ok(recovering < MAX_SWARM);
+    assert.equal(hold(budget, 5, 120), MAX_SWARM);
+  });
+
   it('recovers after a rough startup on fast hardware and reacts to repeated stalls', () => {
     const budget = new SwarmBudget();
     hold(budget, 1, 40);

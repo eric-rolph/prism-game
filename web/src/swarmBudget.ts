@@ -50,11 +50,12 @@ export class SwarmBudget {
     const fps = (this.frames - 1) / (this.seconds - this.longest);
     const misses = this.late / this.frames;
     const backlog = this.queued / this.frames;
+    const massive = this.active >= 500_000;
     const severe = fps < 45 || backlog > .65;
     if (fps < 59.25 || misses > .09 || backlog > .25) {
       // Confirm a marginal window. A single burst of pipeline compilation or
       // combat effects at 140 Hz shouldn't set a lasting low population cap.
-      if (severe || this.pressured) {
+      if (severe || this.pressured || (massive && misses > .25)) {
         this.ceiling = Math.max(MIN_SWARM, this.active * (severe ? .55 : .85));
       }
       this.pressured = true;
@@ -65,7 +66,9 @@ export class SwarmBudget {
       // Require two good windows after a cut before probing above it.
       if (++this.healthy >= 2) {
         // Keep probes proportional even on a GPU limited to a few thousand.
-        const rise = fps >= 105 ? .75 : fps >= 75 ? .15 : .03;
+        // Above half a million a rapid rebound can immediately recreate
+        // the bottleneck. Probe in smaller steps at these densities.
+        const rise = fps >= 105 ? (massive ? .10 : .75) : fps >= 75 ? .08 : .03;
         this.ceiling = Math.min(MAX_SWARM, this.ceiling * (1 + rise));
       }
     } else {
@@ -97,7 +100,7 @@ export class SwarmBudget {
     this.frames++;
     if (dt > .018) this.late++;
     if (backlog >= 5) this.queued++;
-    if (this.seconds >= .75) this.tune();
+    if (this.seconds >= (this.active >= 500_000 ? .35 : .75)) this.tune();
 
     const target = Math.min(this.ceiling, population(time, rush));
     // Slew both ways so a change in load cannot remove an entire wave
