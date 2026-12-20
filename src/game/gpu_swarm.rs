@@ -19,7 +19,7 @@ pub(super) struct Swarm {
     compact: bool,
     shift: Vec2,
     attacks: Vec<[f32; 8]>,
-    kills: u32,
+    kills: u64,
     target: Option<(Vec2, f32)>,
     contact: bool,
     next_contact: f32,
@@ -148,7 +148,7 @@ impl Game {
         self.gpu_swarm.shift
     }
 
-    pub fn swarm_kills(&self) -> u32 {
+    pub fn swarm_kills(&self) -> u64 {
         self.gpu_swarm.kills
     }
 
@@ -169,7 +169,7 @@ impl Game {
         }
         let xp_needed = self.xp_needed();
         let swarm = &mut self.gpu_swarm;
-        swarm.kills = swarm.kills.saturating_add(kills);
+        swarm.kills = swarm.kills.saturating_add(u64::from(kills));
         swarm.contact |= contacts > 0 && self.player.iframe_timer <= 0.0;
         // Reward the fraction of the field cleared, independent of the
         // number of drones the device can afford. No per-kill allocations.

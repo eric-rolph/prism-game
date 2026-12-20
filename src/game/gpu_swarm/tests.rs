@@ -119,15 +119,26 @@ fn every_fusion_and_branch_works_with_only_a_swarm_target() {
 }
 
 #[test]
+fn swarm_kills_remain_exact_past_four_billion_across_the_web_bridge() {
+    let mut g = crate::Game { inner: game() };
+    for _ in 0..430 {
+        g.swarm_feedback(10_000_000, 0, 10_000_000);
+    }
+    g.swarm_feedback(1, 0, 10_000_000);
+    assert_eq!(g.inner.swarm_kills(), 4_300_000_001);
+    assert_eq!(g.swarm_kills(), 4_300_000_001.0_f64);
+}
+
+#[test]
 fn xp_is_density_normalized_and_rate_limited_without_tactical_credit() {
-    for active in [100_000, 400_000, 2_000_000] {
+    for active in [100_000, 400_000, 2_000_000, 10_000_000] {
         let mut g = game();
         g.rank = 10;
         g.gpu_swarm.take_xp(2.0);
         let score = g.compute_score();
         g.swarm_feedback(active / 4, 0, active);
         g.update(DT);
-        assert_eq!(g.swarm_kills(), active / 4);
+        assert_eq!(g.swarm_kills(), u64::from(active / 4));
         assert_eq!(g.kills_total(), 0);
         assert_eq!(g.compute_score(), score);
         assert_eq!(g.xp(), 4);

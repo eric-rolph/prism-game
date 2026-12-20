@@ -253,15 +253,18 @@ export class Swarm {
     }
     encoder.clearBuffer(pool.report, REPORT_BYTES + U32, U32);
     encoder.clearBuffer(g.bins);
-    const groups = Math.ceil(count / 128);
+    // Keep each axis within WebGPU's standard 65,535-workgroup limit.
+    // All three per-fighter passes flatten this same grid in fighterIndex.
+    const rows = Math.ceil(count / (65_535 * 128));
+    const columns = Math.ceil(count / (rows * 128));
     const sim = encoder.beginComputePass();
     sim.setBindGroup(0, pool.simulation);
-    sim.setPipeline(g.histogram); sim.dispatchWorkgroups(groups);
+    sim.setPipeline(g.histogram); sim.dispatchWorkgroups(columns, rows);
     sim.setPipeline(g.prescan); sim.dispatchWorkgroups(1024);
     sim.setPipeline(g.scanBlocks); sim.dispatchWorkgroups(1);
-    sim.setPipeline(g.scatter); sim.dispatchWorkgroups(groups);
+    sim.setPipeline(g.scatter); sim.dispatchWorkgroups(columns, rows);
     if (n) { sim.setPipeline(g.maskAttacks); sim.dispatchWorkgroups(TILES); }
-    sim.setPipeline(g.advance); sim.dispatchWorkgroups(groups);
+    sim.setPipeline(g.advance); sim.dispatchWorkgroups(columns, rows);
     sim.end();
 
     const pass = encoder.beginRenderPass({ colorAttachments: [{

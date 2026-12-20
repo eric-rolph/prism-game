@@ -1,6 +1,6 @@
 import type { VisualQuality } from './renderer.js';
 
-export const MAX_SWARM = 5_000_000;
+export const MAX_SWARM = 10_000_000;
 const QUALITY_CAP = { high: MAX_SWARM, balanced: 100_000, reduced: 25_000 };
 const OPENING = 2_000;
 const MIN_SWARM = 512;
@@ -21,10 +21,9 @@ function population(time: number, rush: boolean) {
   if (time < last) return 100_000 + 300_000 * (time - first) / (last - first);
   if (rush || time <= 900) return 400_000;
   if (time <= 1200) return 400_000 + 1_600_000 * ((time - 900) / 300);
-  if (time <= 1500) return 2_000_000 + 1_000_000 * ((time - 1200) / 300);
-  // Arrive at the ceiling during the fifth duel, leaving a full 30 seconds
-  // with the entire front in play before the half-hour mark.
-  return 3_000_000 + (MAX_SWARM - 3_000_000) * Math.min(1, (time - 1500) / 270);
+  // Climb linearly from minute 20 to 25. All five duels and overtime
+  // can then use the full population while frame and queue budgets allow.
+  return 2_000_000 + (MAX_SWARM - 2_000_000) * Math.min(1, (time - 1200) / 300);
 }
 
 // Wall time controls the hardware ceiling independently of slow motion.

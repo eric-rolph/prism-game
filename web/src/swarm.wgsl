@@ -1,6 +1,6 @@
 // Tangent coordinates in CSS pixels, centered on the parallel-transported pilot.
 // Persistent IDs are live[] indices. 12 bytes per fighter and 8 bytes
-// per spatial entry keep 5M actors under 60 MB per binding.
+// per spatial entry keep 10M actors under 128 MiB per binding.
 struct Packed {
   xy: u32,
   velocity: u32,
@@ -55,7 +55,7 @@ fn hash(input:u32) -> u32 {
 }
 fn unit(h:u32)->f32 { return f32(h&0x00ffffffu)*(1./16777216.); }
 // Signed normalized positions cover the grid at 0.059 px resolution.
-// IDs need 23 bits at the maximum population. Keep one byte for radius.
+// IDs need all 24 low bits at ten million. Keep the high byte for radius.
 fn position(xy:u32)->vec2f {return unpack2x16snorm(xy)*origin;}
 fn radiusByte(id:u32)->u32 {return (hash(id^u.seed)>>16u)&255u;}
 fn hullRadius(q:u32)->f32 {return 1.42+f32(q)*(1.34/255.);}
@@ -115,9 +115,15 @@ fn spawn(id:u32, opening:bool) -> Body {
   return Body(dir*range*u.field,-dir*106.,hp,radius,id,0.);
 }
 
-@compute @workgroup_size(128)
-fn histogram(@builtin(global_invocation_id) gid:vec3u) {
-  let i=gid.x;
+// At 10M, a single axis would require 78,125 workgroups. The dispatch
+// uses equal-width rows. Only the final row can have inactive lanes.
+const lanes = 128u;
+fn fighterIndex(gid:vec3u, groups:vec3u)->u32 {
+  return gid.x+gid.y*(groups.x*lanes);
+}
+@compute @workgroup_size(lanes)
+fn histogram(@builtin(global_invocation_id) gid:vec3u, @builtin(num_workgroups) groups:vec3u) {
+  let i=fighterIndex(gid,groups);
   if(i>=u.count){return;}
   var e:Packed;
   if(i>=u.previous){
@@ -176,13 +182,14 @@ fn scanBlocks(@builtin(local_invocation_index) lid:u32) {
   blocks[k+2u]=start+a+b;
   blocks[k+3u]=start+a+b+c;
 }
-@compute @workgroup_size(128)
-fn scatter(@builtin(global_invocation_id) gid:vec3u) {
-  if(gid.x>=u.count){return;}
-  let e=live[gid.x];
+@compute @workgroup_size(lanes)
+fn scatter(@builtin(global_invocation_id) gid:vec3u, @builtin(num_workgroups) groups:vec3u) {
+  let i=fighterIndex(gid,groups);
+  if(i>=u.count){return;}
+  let e=live[i];
   let k=key(position(e.xy));
   let dest=blocks[k/256u]+atomicAdd(&grid[k],1u);
-  sorted[dest]=Contact(e.xy,gid.x|(radiusByte(gid.x)<<24u));
+  sorted[dest]=Contact(e.xy,i|(radiusByte(i)<<24u));
 }
 fn prefix(k:u32)->u32 {
   if(k==0u){return 0u;}
@@ -393,12 +400,14 @@ fn simulate(i:u32)->Body {
 var<workgroup> visibleCount:atomic<u32>;
 var<workgroup> groupKills:atomic<u32>;
 var<workgroup> visibleStart:u32;
-@compute @workgroup_size(128)
-fn advance(@builtin(global_invocation_id) gid:vec3u, @builtin(local_invocation_index) lane:u32){
-  var slot=128u;
+@compute @workgroup_size(lanes)
+fn advance(@builtin(global_invocation_id) gid:vec3u, @builtin(num_workgroups) groups:vec3u,
+           @builtin(local_invocation_index) lane:u32){
+  let i=fighterIndex(gid,groups);
+  var slot=lanes;
   var id=0u;
-  if(gid.x<u.count){
-    let body=simulate(gid.x);
+  if(i<u.count){
+    let body=simulate(i);
     id=body.tag;
     let theta=max(.00001,length(body.pos)/u.globe);
     let offset=body.pos*(sin(theta)/theta)+u.shake;
@@ -414,7 +423,7 @@ fn advance(@builtin(global_invocation_id) gid:vec3u, @builtin(local_invocation_i
     if(size>0u){visibleStart=atomicAdd(&report[4],size);}
   }
   workgroupBarrier();
-  if(slot<128u){atomicStore(&report[7u+visibleStart+slot],id);}
+  if(slot<lanes){atomicStore(&report[7u+visibleStart+slot],id);}
 }
 
 // The WebGPU canvas blends over the WebGL2 arena. Follow the same globe
