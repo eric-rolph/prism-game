@@ -2,28 +2,28 @@
 
 ## December 2026 independent swarms
 
-- The [swarm guide](../README.md#fight-the-swarm) lists density targets and graphics limits. High targets 400,000 fighters before victory, two million at 20 minutes and up to twenty million from 25:00 through the entire gauntlet and overtime. The controller lowers density when GPU work backs up or the game misses its frame budget. Adapters that support a 240 MB storage binding can run the full ramp. Standard 128 MiB devices retain the ten-million ceiling.
-- The [Endless gauntlet](../README.md#survive-the-gauntlet) brings five timed boss encounters from 25:00 through 30:00, dash parries, six tier II pair attacks and the four-weapon Prism Collapse. Track seal completion and overtime against Star Eater on touch, keyboard and gamepad. Check peak population, frame-time percentiles and the slowest second during a live duel.
+- The [swarm guide](PLAYERS_GUIDE.md#fight-the-swarm) lists density targets and graphics limits. High targets 400,000 fighters before victory, two million at 20 minutes and up to twenty million from 25:00 through the entire gauntlet and overtime. The controller lowers density when GPU work backs up or the game misses its frame budget. Adapters that support a 240 MB storage binding can run the full ramp. Standard 128 MiB devices retain the ten-million ceiling.
+- The [Endless gauntlet](PLAYERS_GUIDE.md#survive-the-gauntlet) brings five timed boss encounters from 25:00 through 30:00, dash parries, six tier II pair attacks and the four-weapon Prism Collapse. Track seal completion and overtime against Star Eater on touch, keyboard and gamepad. Check peak population, frame-time percentiles and the slowest second during a live duel.
 - WebGPU updates independent fighters in the transported globe frame. A spatial grid bounds separation work, with rotating samples inside exceptionally dense clumps. Tiled attack masks preserve individual weapon tests. Swarm kills, breaches and target positions return to Rust asynchronously. At twenty million, three per-fighter compute passes share a three-row dispatch grid. A 25-bit ID keeps every fighter distinct beyond 16,777,216. Rust accumulates the kill reports in a 64-bit counter.
 - Test both the WebGL2 fallback and the live WebGPU path. Compare sustained frame times on integrated GPUs and phones, check red lanes and weak points during large bursts, and watch XP and survivability across quality settings.
 
 ## December 2026 final stand
 
-- The [pressure curve](../README.md#survive-the-final-stand) now extends to the survival timer even after a Void Prism kill. Later formations overlap, armored interceptors lead the pilot and lane attacks punish stationary builds. Multikills no longer slow down the final waves.
+- The [pressure curve](PLAYERS_GUIDE.md#survive-the-final-stand) now extends to the survival timer even after a Void Prism kill. Later formations overlap, armored interceptors lead the pilot and lane attacks punish stationary builds. Multikills no longer slow down the final waves.
 - Squads use an instanced WebGL point pass. Adaptive wing detail preserves squad leaders and collision volumes across graphics settings. The run report records peak foe and sprite counts separately.
 - The simulation reuses spatial queries and projected coordinates across beam segments. Secondary diffraction rays have a per-tick budget. Siphon now caps the entire volley and Afterburner has a rearm interval.
-- The [profiling guide](../README.md#measure-the-fleet) covers three repeatable scenarios. For human playtests, compare survival time, crossfire readability and late frame pacing on phone hardware and integrated GPUs. The rendering benchmark alone cannot predict frame rate during combat.
+- The [profiling guide](HOW_IT_WORKS.md#measure-the-fleet) covers three repeatable scenarios. For human playtests, compare survival time, crossfire readability and late frame pacing on phone hardware and integrated GPUs. The rendering benchmark alone cannot predict frame rate during combat.
 
 ## December 2026 ascensions
 
-- Six seeded rules change how movement, kills and pickups feed combat. The [run guide](../README.md#find-your-runs-rule) explains how to trigger each one.
-- Each of the four fusions can take one of two [ascensions](../README.md#choose-an-ascension) or trade the choice for an artifact. Five bonus vaults offer eight rare artifacts and four mythics across a run.
+- Six seeded rules change how movement, kills and pickups feed combat. The [run guide](PLAYERS_GUIDE.md#find-your-runs-rule) explains how to trigger each one.
+- Each of the four fusions can take one of two [ascensions](PLAYERS_GUIDE.md#choose-an-ascension) or trade the choice for an artifact. Five bonus vaults offer eight rare artifacts and four mythics across a run.
 - All six bosses test positioning with seals. Damage stops at the next seal even when a build can erase the whole health bar in one hit.
 - In human playtests, compare first-seal misses on touch and keyboard, the frequency of artifact trades and which forms players choose to pair. Check that the mint rings stay readable when all four weapons fire at once.
 
 ## December 2026 combat update
 
-- All modes have four stackable fusion weapons. The [recipe guide](../README.md#build-a-fusion) covers tiers, pairing effects and pinned drafts. Classic and Daily Momentum now add 16% speed per level. Rush keeps 12%.
+- All modes have four stackable fusion weapons. The [recipe guide](PLAYERS_GUIDE.md#build-a-fusion) covers tiers, pairing effects and pinned drafts. Classic and Daily Momentum now add 16% speed per level. Rush keeps 12%.
 - Drone pincers, curling columns and rings with escape lanes respond to clear speed and remaining hull. Late Rush adds armored escorts and interceptors. Scripted pilots can profile the four-weapon build with `cargo test --release swarm_pilot -- --ignored --nocapture`.
 - The WebGL2 arena keeps the starfield and drifting nebula behind the action. The ringed planet and moon were removed to make enemies and weapon effects easier to see. Reduced quality cuts the most expensive layers. Short kill bursts have a separate counter and sound from the sustained streak.
 - In human playtests, check time to first fusion, whether players discover the paired attacks, how often they change pins and whether the final minute of Rush still asks for movement. Compare touch and keyboard runs at similar ranks.
@@ -32,7 +32,7 @@
 
 - **Rift Rush** adds a three-minute alternative to Classic. Fifteen timed routes reward steering and dash timing. Sentinel, Hydra, and Void Prism each get a 30-second window. The Rush score table is separate from Classic and Daily.
 - Classic and Daily retain the full six-boss arc and Endless option. All modes use the revised WebGL arena, distinct player emblems and mobile aiming.
-- The lobby now includes settings, controls and saved-seed retries. See the [README](../README.md) for current controls and scoring.
+- The lobby now includes settings, controls and saved-seed retries. See the [README](../README.md) for current controls and the [player's guide](PLAYERS_GUIDE.md#pick-a-run) for scoring.
 - Run `cargo test --release rush_report -- --ignored --nocapture` to compare openings and full runs. The pilots are scripted. For the next balance pass, measure first-link time, missed routes and deaths by boss window with human players on touch and desktop.
 
 ## May 2026 planning baseline
