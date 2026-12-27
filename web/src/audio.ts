@@ -1,3 +1,4 @@
+import { Foley } from './foley.js';
 import { RIFT_OPEN, RIFT_TOUCH, RIFT_BURST, RIFT_EXPIRE } from './rifts.js';
 // Unified Procedural Audio & Harmonic Soundtrack Controller for Prism.
 // Pairs the multi-section classic/modern MusicEngine with harmonically-locked crystalline SFX:
@@ -32,6 +33,7 @@ const AUDIO_SURGE_TIER_UP = 1 << 18;
 export class AudioManager {
   private ctx: AudioContext | null = null;
   private sfxBus: GainNode | null = null;
+  private foley?: Foley;
   private duckFilter: BiquadFilterNode | null = null;
   private sfxMasterGain: GainNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
@@ -114,6 +116,7 @@ export class AudioManager {
     this.sfxBus = ctx.createGain();
     this.sfxBus.gain.value = 1.0;
     this.sfxBus.connect(this.duckFilter);
+    if (!this.sfxMuted) this.foley = new Foley(ctx, this.sfxBus);
     this.fusions = new FusionAudio(ctx, this.sfxBus, nbuf, () => this.music!.getActiveScaleFreqs());
 
     // Stereo ping-pong glass cavern delay for SFX sparkles.
@@ -209,7 +212,12 @@ export class AudioManager {
 
   public toggleSfx(): boolean {
     this.sfxMuted = !this.sfxMuted;
-    if (this.sfxMuted) this.fusions?.stop();
+    if (this.sfxMuted) {
+      this.fusions?.stop();
+      this.foley?.stop();
+    } else if (this.ctx && this.sfxBus) {
+      this.foley ??= new Foley(this.ctx, this.sfxBus);
+    }
     this.applySfxBus();
     return this.sfxMuted;
   }
@@ -232,7 +240,12 @@ export class AudioManager {
     return this.music ? this.music.getNowPlaying() : 'CRYSTAL OVERTURE';
   }
 
+  private detail(cue: string, pan = 0): void {
+    if (!this.sfxMuted) this.foley?.play(cue, 1, pan);
+  }
+
   public stopCombatVoices(): void {
+    this.foley?.stop();
     if (!this.ctx) return;
     this.fusions?.stop();
     const now = this.ctx.currentTime;
@@ -447,6 +460,7 @@ export class AudioManager {
     // 4. Radiance gem pickup ascending harmonic cascade (locked to live soundtrack chord!).
     if (gemCount > 0 && this.gemCooldown <= 0) {
       this.gemCooldown = 0.048;
+      this.detail('gem', -this.panToggle * 0.42);
       this.gemDecayTimer = 0.70;
       const hz = this.harmonicNote(2 + this.gemStep);
       this.gemStep = Math.min(this.gemStep + 1, 12);
@@ -459,6 +473,7 @@ export class AudioManager {
     // 5. Enemy shatter.
     if (killCount > 0 && this.killCooldown <= 0) {
       this.killCooldown = 0.06;
+      this.detail('shatter');
       this.playKillShatter(killCount, killStreak);
     }
 
@@ -472,6 +487,7 @@ export class AudioManager {
       this.playGlassBell(this.harmonicNote(this.gateVoice === 1 ? 4 : 6), .13, .46, 0, true);
     }
     if (eventBits & RIFT_BURST) {
+      this.detail('rift');
       this.playFilteredNoise('lowpass', 3800, 110, 1.25, .22, .5);
       for (const degree of [3, 6, 9]) {
         this.playGlassBell(this.harmonicNote(degree), .09, .94, (degree - 6) * .2, true);
@@ -508,6 +524,7 @@ export class AudioManager {
 
   /** Crisp KovaaK's / Valorant-inspired crystalline headshot-snap tuned to the active chord! */
   private playAimHit(combo: number): void {
+    this.detail('aim');
     const ctx = this.ctx;
     if (!ctx || !this.sfxBus || this.sfxMuted) return;
     const now = ctx.currentTime;
@@ -542,6 +559,7 @@ export class AudioManager {
   }
 
   private playAimMiss(): void {
+    this.detail('miss');
     const ctx = this.ctx;
     if (!ctx || !this.sfxBus || this.sfxMuted) return;
     const now = ctx.currentTime;
@@ -560,6 +578,7 @@ export class AudioManager {
 
   /** Distinct crystalline radar lock chirp when a hostile Pink Ghost Sniper spawns or locks on! */
   private playGhostLock(): void {
+    this.detail('lock');
     const ctx = this.ctx;
     if (!ctx || !this.sfxBus || this.sfxMuted) return;
     const now = ctx.currentTime;
@@ -581,6 +600,7 @@ export class AudioManager {
 
   /** Sharp high-velocity sniper crack when an un-countered Ghost Player gets a shot off! */
   private playGhostShot(): void {
+    this.detail('shot');
     const ctx = this.ctx;
     if (!ctx || !this.sfxBus || this.sfxMuted) return;
     const now = ctx.currentTime;
@@ -642,6 +662,7 @@ export class AudioManager {
 
   /** Hyper-crisp diamond weakpoint shatter for Boss Weakpoints / Lattice Relays / Reflector Rear! */
   private playWeakpointCrit(combo: number): void {
+    this.detail('crit');
     const note = this.harmonicNote(8 + (combo % 6));
     this.playGlassBell(note, 0.125, 0.34, -0.25, true);
     this.playGlassBell(note * 1.5, 0.09, 0.26, 0.25, true);
@@ -687,12 +708,14 @@ export class AudioManager {
   }
 
   private playDashWhoosh(): void {
+    this.detail('dash');
     this.playFilteredNoise('bandpass', 620, 3400, 2.0, 0.15, 0.17);
     this.playGlassBell(this.harmonicNote(5), 0.06, 0.22, -0.3, true);
     this.playGlassBell(this.harmonicNote(8), 0.05, 0.20, 0.3, true);
   }
 
   private playMineBurst(): void {
+    this.detail('mine');
     const ctx = this.ctx;
     if (!ctx || !this.sfxBus || this.sfxMuted) return;
     const now = ctx.currentTime;
@@ -743,6 +766,7 @@ export class AudioManager {
   }
 
   private playBossSpawn(): void {
+    this.detail('boss');
     const ctx = this.ctx;
     if (!ctx || !this.sfxBus || this.sfxMuted) return;
     const now = ctx.currentTime;
@@ -774,6 +798,7 @@ export class AudioManager {
   }
 
   private playStreakMilestone(streak: number): void {
+    this.detail('streak');
     const base = streak >= 100 ? 7 : streak >= 50 ? 5 : 3;
     [0, 2, 4].forEach((off, i) => {
       setTimeout(() => this.playGlassBell(this.harmonicNote(base + off), 0.085, 0.42, (i - 1) * 0.45, true), i * 48);
