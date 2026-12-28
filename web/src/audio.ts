@@ -38,6 +38,7 @@ export class AudioManager {
   private sfxMasterGain: GainNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
   private music: MusicEngine | null = null;
+  private musicTrim: GainNode | null = null;
   private fusions: FusionAudio | null = null;
 
   // Continuous shimmering refraction beam bed.
@@ -97,7 +98,12 @@ export class AudioManager {
     this.noiseBuf = nbuf;
 
     // Multi-section adaptive soundtrack engine!
-    this.music = new MusicEngine(ctx, compressor, nbuf);
+    // Leave transient headroom without pumping on repeated pickups.
+    const musicTrim = ctx.createGain();
+    this.musicTrim = musicTrim;
+    musicTrim.gain.value = 0.62;
+    musicTrim.connect(compressor);
+    this.music = new MusicEngine(ctx, musicTrim, nbuf);
     this.music.setMuted(this.musicMuted);
     this.music.setDucked(this.ducked);
     this.music.start();
@@ -465,7 +471,7 @@ export class AudioManager {
       const hz = this.harmonicNote(2 + this.gemStep);
       this.gemStep = Math.min(this.gemStep + 1, 12);
       this.panToggle = -this.panToggle;
-      this.playGlassBell(hz, 0.068, 0.26, this.panToggle * 0.42, true);
+      this.playGlassBell(hz, 0.135, 0.26, this.panToggle * 0.42, true);
     }
 
     if (!this.sfxMuted && (eventBits & FUSION_ATTACKS)) this.fusions?.attacks(eventBits);
@@ -565,15 +571,25 @@ export class AudioManager {
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(195, now);
-    osc.frequency.exponentialRampToValueAtTime(115, now + 0.075);
-    g.gain.setValueAtTime(0.05, now);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
+    // Briefly clear the lead on a miss. Repeated shots share one dip.
+    const trim = this.musicTrim?.gain;
+    if (trim) {
+      trim.cancelScheduledValues(now);
+      trim.setTargetAtTime(0.44, now, 0.008);
+      trim.setTargetAtTime(0.62, now + 0.09, 0.06);
+    }
+    // A dry downward sweep stays distinct from the bright pickup notes.
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1050, now);
+    osc.frequency.exponentialRampToValueAtTime(305, now + 0.098);
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(0.14, now + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.065, now + 0.082);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
     osc.connect(g);
     g.connect(this.sfxBus);
     osc.start(now);
-    osc.stop(now + 0.085);
+    osc.stop(now + 0.145);
   }
 
   /** Distinct crystalline radar lock chirp when a hostile Pink Ghost Sniper spawns or locks on! */
@@ -704,7 +720,7 @@ export class AudioManager {
       (Math.random() - 0.5) * 0.55,
       false,
     );
-    this.playFilteredNoise('highpass', 3800, 7600, 1.4, 0.028, 0.05);
+    this.playFilteredNoise('highpass', 2450, 7100, 1.25, 0.115, 0.132);
   }
 
   private playDashWhoosh(): void {
@@ -801,7 +817,7 @@ export class AudioManager {
     this.detail('streak');
     const base = streak >= 100 ? 7 : streak >= 50 ? 5 : 3;
     [0, 2, 4].forEach((off, i) => {
-      setTimeout(() => this.playGlassBell(this.harmonicNote(base + off), 0.085, 0.42, (i - 1) * 0.45, true), i * 48);
+      setTimeout(() => this.playGlassBell(this.harmonicNote(base + off), 0.157, 0.43, (i - 1) * 0.45, true), i * 105);
     });
   }
 
