@@ -122,7 +122,6 @@ fn only_skipping_a_blitz_relic_buys_time_instead_of_healing() {
 fn every_core_can_clear_six_duels_with_normal_inputs() {
     // Use the same inputs available in the browser. Stay near the boss,
     // time dashes against seals and rotate wings after successful casts.
-    let mut best = [0; 4];
     for core in 0..4 {
         for (w, h) in [(1280., 800.), (390., 844.)] {
             let mut g = game(core, 2026 + core as u32, w, h);
@@ -172,14 +171,10 @@ fn every_core_can_clear_six_duels_with_normal_inputs() {
                 (0..6).map(|i| g.blitz_split(i)).collect::<Vec<_>>(),
                 g.boss_hp_pct()
             );
-            if g.is_victory() {
-                let combat: f32 = (0..6).map(|i| g.blitz_split(i)).sum();
-                assert!((combat + g.blitz_left() - (45. + g.blitz_refunds() as f32)).abs() < 0.02);
-                assert!(g.score() >= 60000);
-            }
-            assert!(g.is_dead());
-            best[core as usize] = best[core as usize].max(g.boss_kills);
+            assert!(g.is_victory(), "core {core} at {w}x{h}");
+            let combat: f32 = (0..6).map(|i| g.blitz_split(i)).sum();
+            assert!((combat + g.blitz_left() - (45. + g.blitz_refunds() as f32)).abs() < 0.02);
+            assert!(g.score() >= 60000);
         }
     }
-    assert_eq!(best, [6; 4]);
 }

@@ -1851,10 +1851,10 @@ async function main(): Promise<void> {
       lastGhostAlertId = -1;
     }
 
-    if (eventBits & AUDIO_OBELISK_CAPTURE) {
+    if (!game.is_blitz() && (eventBits & AUDIO_OBELISK_CAPTURE)) {
       overlay.announce('RELIC CHEST', '#ffe875', `+${game.shard_gain()} SHARD LEVELS · FULL HEAL`);
     }
-    if (eventBits & AUDIO_BOSS_SPAWN) {
+    if (!game.is_blitz() && (eventBits & AUDIO_BOSS_SPAWN)) {
       const slot = game.finale_boss();
       if (slot) {
         overlay.announce(FINALE_NAMES[slot]!, '#ffb469', `GAUNTLET ${slot}/5 · DASH AT IMPACT TO REFLECT RED LANES`);
