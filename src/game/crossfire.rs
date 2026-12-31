@@ -77,11 +77,17 @@ impl Game {
             if slot > 0 {
                 self.crossfire.next = self.time + 0.42;
                 if self.player.dash_timer > 0.0 {
+                    self.parry(true);
                     self.reflect_barrage();
                     return;
                 }
             } else {
                 self.crossfire.next = self.time + 1.65 + 14. * (1. - pressure).powi(2);
+                if self.player.dash_timer > 0.0 {
+                    self.parry(false);
+                    self.crossfire.count = 0;
+                    return;
+                }
             }
             if self.player.iframe_timer <= 0.
                 && self.player.altitude < 0.14
@@ -287,6 +293,8 @@ mod tests {
             g.time += g.crossfire.duration + 0.01;
             g.advance_crossfire();
             assert_eq!(hp, g.hp());
+            assert_eq!(g.parries(), u32::from(dash));
+            assert_eq!(g.audio_event_bits() & AUDIO_PARRY != 0, dash);
         }
     }
 

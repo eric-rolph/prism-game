@@ -13,6 +13,7 @@ impl Game {
         self.draw_anomaly();
         self.draw_fusions();
         self.draw_helios();
+        self.draw_burst();
 
         // Pack Pink Ghost Player Snipers + Aim-Trainer Targets for WebGL2 bloom & 2D sniper gauges!
         let player_screen = self.camera_project(self.player.pos);

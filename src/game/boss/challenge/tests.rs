@@ -214,6 +214,18 @@ fn sealed_counter_interrupts_and_ricochets_cannot_farm_crit_rewards() {
 }
 
 #[test]
+fn core_powers_respect_seal_floors() {
+    for core in 0..4 {
+        let mut g = encounter(BossKind::Hydra, 1337, false);
+        g.set_prism_core(core);
+        g.boss.as_mut().unwrap().pos = Vec2::new(80.0, 0.0);
+        g.set_burst_input(true);
+        g.update_burst();
+        assert_eq!(g.boss.as_ref().unwrap().lobe_hp, [1000.0; 3]);
+    }
+}
+
+#[test]
 fn sealed_rift_burst_preserves_stun_and_route_rewards_but_grants_no_damage() {
     for kind in [BossKind::Hydra, BossKind::Sentinel] {
         let mut g = encounter(kind, 1337, false);

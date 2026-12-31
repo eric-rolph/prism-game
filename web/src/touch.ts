@@ -6,6 +6,7 @@ const AIM_STRIDE = 10;
 
 interface TouchActions {
   dash(): void;
+  burst(): void;
   overdrive(): void;
   aim(x: number, y: number, fire: boolean): void;
 }
@@ -47,6 +48,7 @@ export class TouchControls {
   private readonly knob = document.createElement('div');
   private readonly dash;
   private readonly eye;
+  private readonly burst;
   private playing = false;
   private deadeye = false;
   private readonly targets: number[] = [];
@@ -73,9 +75,14 @@ export class TouchControls {
         input.aim(e.clientX, e.clientY, false);
       }
     });
+    this.burst = actionButton('Burst', `
+      <path d="m32 11 5 10 10 5-10 5-5 10-5-10-10-5 10-5Z" fill="currentColor" fill-opacity=".26"/>
+      <path d="m32 20 3 6-3 6-3-6Z" fill="currentColor"/>
+      <path d="m18 13 4 4m24-4-4 4M18 39l4-4m24 4-4-4"/>`, input.burst);
+    this.burst.button.classList.add('touch-burst');
     this.actions.className = 'touch-actions';
     this.actions.hidden = true;
-    this.actions.append(this.eye.button, this.dash.button);
+    this.actions.append(this.eye.button, this.dash.button, this.burst.button);
     this.stick.className = 'touch-stick';
     this.stick.hidden = true;
     this.stick.style.width = `${2 * STICK_RADIUS}px`;
@@ -120,11 +127,12 @@ export class TouchControls {
     this.deadeye = false;
   }
 
-  public update(dashCooldown: number, charge: number, deadeye: boolean,
+  public update(dashCooldown: number, burstCharge: number, charge: number, deadeye: boolean,
                 targets: Float32Array, camX: number, camY: number, arenaRadius: number): void {
     if (this.actions.hidden) return;
     this.deadeye = deadeye;
     this.dash.setCharge(1 - dashCooldown);
+    this.burst.setCharge(burstCharge);
     this.eye.setCharge(deadeye ? 0 : charge);
     this.eye.button.classList.toggle('painting', deadeye);
 

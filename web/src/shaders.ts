@@ -182,7 +182,33 @@ vec4 fusion(int id, vec2 p, float d, float t, float px) {
   float envelope = 1.0 - smoothstep(0.98, 1.16, d);
   float energy = (0.56 + 0.22 * min(v_glow, 4.0)) * mix(0.46, 1.0, u_detail);
 
-  if (id == 22) {
+  if (id == 30) {
+    // Nova. The outer rim marks the full hit radius at impact. Only
+    // the broken interior arcs keep travelling after the pulse.
+    float front = 1.0 - pow(1.0 - t, 4.0);
+    float rim = filament(d - 0.99, px);
+    float ray = pow(0.5 + 0.5 * cos(24.0 * a - t * 3.0), 8.0);
+    float petals = 0.5 + 0.5 * cos(6.0 * a - t * 1.6);
+    float wave = filament(d - front * (0.87 + 0.075 * petals), px * 1.3);
+    float spokes = ray * exp(-abs(d - front * 0.8) * 10.0);
+    color = vec3(1.5,0.22,0.028) * (rim + wave + 0.32 * exp(-abs(d - front) * 13.0));
+    color += vec3(1.4,0.98,0.34) * (spokes + wave * petals + rim * ray);
+  } else if (id == 31) {
+    // Storm Cell. Six electrodes discharge on the simulation's half-second beat.
+    float beat = (1.0 - t) * (1.0 - t);
+    float rim = filament(d - 0.99, px);
+    float border = filament(sdHexagon(p,0.84),px);
+    float spokes = 0.0;
+    if (d < 0.99 && d > 0.08 && u_detail > 0.5) {
+      float noise = field(p * 0.92 + floor(u_time * 15.0) * 0.07).g - 0.5;
+      float arc = sin(3.0 * a) * d + noise * 0.6 * sin(d * 3.14159);
+      spokes = filament(arc, px * 2.0);
+    }
+    float stud = filament(length(vec2(d - 0.96, sin(3.0 * a) * 0.33)) - 0.041,px);
+    color = vec3(1.0,0.05,0.43) * (border * 0.8 + rim * 0.48 + spokes + stud);
+    color += vec3(1.0,0.5,0.94) * (spokes * (0.45 + beat) + stud + beat * rim);
+    color += vec3(0.55,0.06,0.8) * filament(d - (0.93 - t * 0.8),px) * (1.0 - t);
+  } else if (id == 22) {
     // Ball Lightning. Three turbulent plasma arcs enclosing a molten core.
     vec2 spin = rot2(u_time * 1.35) * p;
     vec3 gas = field(spin * 0.45 + vec2(0.57, 0.34));
@@ -704,7 +730,22 @@ void main() {
     float y = v_uv.y / r;
     gate *= 1.0 - smoothstep(0.97,1.27,abs(y));
     vec3 light;
-    if (v_glow > -1.5) {
+    if (v_glow < -3.5) {
+      // Crosscut. Two tapered crescent edges on each diagonal.
+      float u = along * 2.0 - 1.0;
+      float edge = 0.82 * (1.0 - u * u);
+      float blade = exp(-abs(abs(y) - edge) * 14.0);
+      light = vec3(0.53,0.1,1.1) * (blade + 0.30 * exp(-abs(y) * 2.0));
+      light += vec3(1.0,0.80,1.1) * (blade * blade + exp(-abs(y) * 21.0));
+      light *= 0.35 + smoothstep(0.02,0.25,abs(u));
+    } else if (v_glow < -2.5) {
+      // Railstorm. Cyan rails and packets travelling down the firing line.
+      float rail = exp(-abs(abs(y) - 0.72) * 26.0);
+      float bolt = exp(-abs(y) * 10.0);
+      float packet = pow(0.5 + 0.5 * sin(v_uv.x * 0.072 - u_time * 36.0), 6.0);
+      light = vec3(0.04,0.62,1.15) * (rail + exp(-abs(y) * 2.7) + packet * rail);
+      light += vec3(0.85,1.3,1.4) * (bolt + packet * exp(-abs(y) * 4.0));
+    } else if (v_glow > -1.5) {
       float twist = sin(phase + 0.22 * sin(phase * 1.8)) * 0.64;
       float inner = exp(-abs(y) * 4.6);
       float pulse = 0.5 + 0.5 * sin(phase * 1.9);

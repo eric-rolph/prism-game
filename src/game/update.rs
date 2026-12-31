@@ -116,16 +116,21 @@ impl Game {
                 (self.player.dash_cooldown - dt * surge_dash_rate).max(0.0);
         }
 
+        self.update_burst();
         // Dash active — distance scales strongly with PhaseStep + Momentum + PhaseBlade core,
         // carving a luminous chromatic warp ribbon that slices enemies crossed!
         let prev_player_pos = self.player.pos;
         let prev_player_frame = self.player_frame;
-        if self.player.dash_timer > 0.0 {
-            self.player.dash_timer -= dt;
+        let moving_dash = self.player.dash_timer > 0.0;
+        if moving_dash {
+            // Clip the final slice to the actual remaining dash distance.
+            // A full last frame used to overshoot by up to 33 ms at 30 Hz.
+            let dash_dt = dt.min(self.player.dash_timer);
+            self.player.dash_timer -= dash_dt;
             let seg_start = self.player.pos;
             let dur = self.player.dash_duration_active.max(0.05);
             let speed = self.player.dash_distance_active / dur;
-            self.move_player_frame(self.player.dash_dir * speed * dt);
+            self.move_player_frame(self.player.dash_dir * speed * dash_dt);
             let seg_end = self.player.pos;
 
             // Chromatic Warp Ribbon beam + dash-through slicing damage!
@@ -199,6 +204,8 @@ impl Game {
             // Every dash launches a jump arc; Phase Step extends hang time.
             let phase_step_lvl = self.inventory.level(ShardKind::PhaseStep) as f32;
             self.jump_timer = JUMP_DURATION * (1.0 + phase_step_lvl * 0.35);
+            self.start_parry_window();
+            self.dance_dash(dir);
             self.emit_dash_blast(dash_start_pos, dir);
             self.artifact_dash(dash_start_pos);
             // Phase Step L3+: leave a brief particle afterimage at the start position.
@@ -249,8 +256,8 @@ impl Game {
             self.shake_offset = Vec2::ZERO;
         }
 
-        // Movement (suppressed during dash).
-        if self.player.dash_timer <= 0.0 {
+        // The last slice already moved the pilot, even when the timer hit zero.
+        if !moving_dash && self.player.dash_timer <= 0.0 {
             let player_step = self.input * self.effective_player_speed() * dt;
             self.move_player_frame(player_step);
         }
@@ -806,6 +813,10 @@ impl Game {
             let step = p.vel * dt;
             move_on_globe_transport(&mut p.pos, &mut p.vel, step);
             p.life += dt;
+        }
+        // Catch the whole swept path, including the final fractional frame.
+        if moving_dash || self.player.dash_timer > 0.0 {
+            self.catch_projectiles(prev_player_frame, &prev_proj_pos);
         }
         // Swept projectile-player collision.
         if self.player.iframe_timer <= 0.0 {

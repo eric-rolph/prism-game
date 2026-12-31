@@ -1,3 +1,4 @@
+import { BURST, PARRY } from './coreBurst.js';
 import { Foley } from './foley.js';
 import { RIFT_OPEN, RIFT_TOUCH, RIFT_BURST, RIFT_EXPIRE, RIFT_STAR, RIFT_GOLD } from './rifts.js';
 // Unified Procedural Audio & Harmonic Soundtrack Controller for Prism.
@@ -402,6 +403,7 @@ export class AudioManager {
     aimTrackProgress = 0,
     aimCombo = 0,
     musicCtx?: Partial<MusicGameState>,
+    core = 0,
   ): void {
     if (!this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
@@ -484,6 +486,17 @@ export class AudioManager {
     }
 
     // 6. FPS Aim-Trainer & Ghost Sniper precision audio feedback!
+    if (!this.sfxMuted && (eventBits & BURST)) {
+      // Rail crack, blade hiss, low shockwave or electrical snap.
+      if (core === 0) this.playFilteredNoise('bandpass', 6700, 340, 2.9, .19, .34);
+      if (core === 1) this.playFilteredNoise('highpass', 500, 6900, 1.2, .13, .27);
+      if (core === 2) this.playFilteredNoise('lowpass', 3400, 85, 1.3, .28, .65);
+      if (core === 3) this.playFilteredNoise('bandpass', 530, 6300, 4.5, .17, .42);
+    }
+    if (!this.sfxMuted && (eventBits & PARRY)) {
+      this.playFilteredNoise('highpass', 4600, 930, 2.1, .1, .13);
+      this.playGlassBell(this.harmonicNote(8), .095, .36, 0, true);
+    }
     if (eventBits & RIFT_OPEN) {
       this.gateVoice = 0;
       this.playGlassBell(this.harmonicNote(2), .062, .55, 0, true);

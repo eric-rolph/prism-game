@@ -6,6 +6,7 @@ Everything beyond the basics. For the controls and a quick start, see the [READM
 | --- | --- |
 | Modes, scoring and records | [Pick a run](#pick-a-run) |
 | Starting cores | [Choose a core](#choose-a-core) |
+| Burst, parries and medals | [Use your Core Burst](#use-your-core-burst) |
 | Weapons and recipes | [Build a fusion](#build-a-fusion) |
 | Tier II choices and artifacts | [Choose an ascension](#choose-an-ascension) |
 | The meter under your hull | [Find your run's rule](#find-your-runs-rule) |
@@ -46,6 +47,21 @@ The star restores your dash. You have 2.5 seconds from gate 2 to touch the star 
 | **Phase Blade** | Phase Step II and Momentum | Dash 25% farther and deal double damage on your trail |
 | **Refraction Nova** | Split and Mirror | Fire 15% faster in a wide fan, both forward and back |
 | **Resonance Conduit** | Cascade and Arc | Double mastery from won duels, and extra draft options |
+
+## Use your Core Burst
+
+Press **E**, press **Y** on a controller or tap the purple **Burst** button. Your first cast is free as soon as the run starts. The meter under your hull shows how long the power stays active, then counts down to the next cast. The 12-second recharge starts when you fire. Dead-Eye slows it and drafts pause it.
+
+| Core | Burst | Try this |
+| --- | --- | --- |
+| Sniper Lens | **Railstorm** fires three piercing shots, aiming again before each one. Nearby bosses take priority. | Wait until the boss seal breaks for extra damage. |
+| Phase Blade | **Blade Dance** resets your dash and cuts an X. For three seconds, each dash draws another X and takes at most 0.55 seconds to recharge. | Spend your regular dash first. Cast as you land, then zigzag back through the crowd. |
+| Refraction Nova | **Starburst** pulses three times around you. Each pulse clears nearby pink shots and knocks tactical enemies back. | Move with the pulses to open a path through a firing line. |
+| Resonance Conduit | **Storm Cell** plants a lightning field for 4.5 seconds. It deals nine hits and slows tactical enemies. | Cast over an obelisk and circle inside the field while capturing it. |
+
+**Parry to recharge.** Dash through a pink projectile or be mid-dash when the red lane’s dotted lines meet. The ring around your prism counts down to that instant. A parry builds Surge and removes up to six seconds from the current recharge, once per dash. You can intercept several shots at once. You can’t bank a charge or cast again while the previous Burst is still active.
+
+**Collect 12 medals.** Each core has three goals. Cast five times in one run, parry three times in one run, and win a run with at least one parry. You can earn them on different attempts. Finish the run to save your medals on this device. They appear as gold diamonds on your core. Open **Run records** to see which goals remain. Practice doesn’t count.
 
 ## Build a fusion
 
