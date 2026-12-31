@@ -1,5 +1,11 @@
 # Prism Development Roadmap
 
+## December 2026 Kite wingmate
+
+- [Kite](PLAYERS_GUIDE.md#command-kite) follows the pilot in the transported globe frame. Switch between piercing fire, hull protection and gem collection in combat. Core Burst commits one role bonus at cast time. Gems and parries advance a shared level within the run.
+- Strike uses the existing boss seal checks and swarm capsules. Guard applies after armor. Gather uses the swept gem collection pass and gives no additional XP per gem. The pause and run reports show activity across all roles.
+- Test the role switch alongside steering and Burst on a physical controller and a small phone. Watch for pilots camping in Gather after reaching level III. Compare first-draft timing, damage taken and role choice before adjusting ranges or shield cooldowns.
+
 ## December 2026 Core Burst and dash parries
 
 - [Core Burst](PLAYERS_GUIDE.md#use-your-core-burst) gives each core an active attack in every mode. The simulation controls targeting, shield checks, hit timing and recharge. Projectile sweeps and the existing red lane timer award one parry per dash. The last dash step stops at the distance shown on the meter.

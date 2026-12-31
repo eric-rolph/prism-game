@@ -24,6 +24,7 @@ mod render;
 mod rush;
 mod update;
 mod weapons;
+mod wing;
 
 #[cfg(test)]
 #[path = "../game_tests.rs"]
@@ -118,6 +119,7 @@ pub struct Game {
     fleet: fleet::Fleet,
     crossfire: crossfire::Crossfire,
     burst: burst::Burst,
+    wing: wing::Wing,
     swarms: swarms::SwarmDirector,
     gpu_swarm: gpu_swarm::Swarm,
     beams: Vec<Beam>,
@@ -343,6 +345,7 @@ impl Game {
             fleet: fleet::Fleet::default(),
             crossfire: crossfire::Crossfire::default(),
             burst: burst::Burst::default(),
+            wing: wing::Wing::default(),
             swarms: swarms::SwarmDirector::default(),
             gpu_swarm: gpu_swarm::Swarm::default(),
             aura_normals: Vec::new(),

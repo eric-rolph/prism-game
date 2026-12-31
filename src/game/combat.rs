@@ -1605,6 +1605,9 @@ impl Game {
         if remaining > 0.0 {
             let armor = self.inventory.level(ShardKind::Armor) as f32;
             remaining *= (1.0 - armor * ARMOR_DR_PER_LEVEL).max(0.10);
+            remaining = self.wing_guard(remaining);
+        }
+        if remaining > 0.0 {
             self.player.hp -= remaining;
             self.damage_taken += remaining;
             self.damage_by_source[source.as_index()] += remaining;

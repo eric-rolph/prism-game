@@ -7,6 +7,7 @@ const AIM_STRIDE = 10;
 interface TouchActions {
   dash(): void;
   burst(): void;
+  wing(): void;
   overdrive(): void;
   aim(x: number, y: number, fire: boolean): void;
 }
@@ -80,9 +81,14 @@ export class TouchControls {
       <path d="m32 20 3 6-3 6-3-6Z" fill="currentColor"/>
       <path d="m18 13 4 4m24-4-4 4M18 39l4-4m24 4-4-4"/>`, input.burst);
     this.burst.button.classList.add('touch-burst');
+    const wing = actionButton('Wing', `
+      <path d="m11 19 16 5 5-10 5 10 16-5-10 15-11 5-11-5Z" fill="currentColor" fill-opacity=".24"/>
+      <path d="m21 26 11 8 11-8M32 20v9"/>`, input.wing);
+    wing.button.classList.add('touch-wing');
+    wing.setCharge(1);
     this.actions.className = 'touch-actions';
     this.actions.hidden = true;
-    this.actions.append(this.eye.button, this.dash.button, this.burst.button);
+    this.actions.append(this.eye.button, this.dash.button, this.burst.button, wing.button);
     this.stick.className = 'touch-stick';
     this.stick.hidden = true;
     this.stick.style.width = `${2 * STICK_RADIUS}px`;

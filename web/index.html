@@ -1079,6 +1079,8 @@
       </div>
       <div id="controls-panel" hidden>
         <p>Glide past enemies while your prism fires automatically. Collect glowing diamonds to level up and choose a shard. Collect two different shards from one fusion to fire a new weapon. Take the third to reach tier II, then reach eight combined levels for tier III. Pin a recipe to guide future offers. At tier II, pick one permanent form or trade it for an artifact. Bonus vaults start at rank 4. Pause to review your run rule and powers.</p>
+        <h3>Kite wingmate</h3>
+        <p>Press C, press X on a gamepad or tap Wing to change roles. Strike fires piercing shots. Guard blocks a hit every six seconds. Gather attracts gems from farther away. Your Burst adds a five-shot fan, a hull repair or a two-second vacuum, depending on Kite’s role. Collect gems to upgrade all three roles at 24 and 96 charge. Parries add five charge each.</p>
         <h3>Core Burst</h3>
         <p>Collect three medals per core. In one run, cast five times, parry three times or win with at least one parry. You can earn them separately. Check Run records for your progress.</p>
         <p>Press E, use Y on a controller or tap Burst to fire your core’s special attack. It starts ready and recharges in 12 seconds. Dash through a pink shot or dash as the red lanes fire to parry. Each parry builds Surge and cuts six seconds off the recharge, once per dash.</p>
@@ -1092,6 +1094,7 @@
             <tr><td>Move</td><td>WASD / arrows</td><td>Left stick</td><td>Drag</td></tr>
             <tr><td>Dash</td><td>Space / Shift</td><td>A / LT</td><td>Double tap</td></tr>
             <tr><td>Snipe / track</td><td>Click / hold</td><td>Aim + RT</td><td>Tap / hold</td></tr>
+            <tr><td>Switch Kite</td><td>C</td><td>X</td><td>Wing</td></tr>
             <tr><td>Core Burst</td><td>E</td><td>Y</td><td>Burst</td></tr>
             <tr><td>Dead-Eye</td><td>Q / right click</td><td>LB</td><td>Gold button</td></tr>
             <tr><td>Pick shard</td><td>1 / 2 / 3</td><td>D-pad + A</td><td>Tap</td></tr>
@@ -1105,6 +1108,7 @@
     <!-- IN-GAME HUD -->
     <div id="hud" class="hidden">
       <div id="parry-cue" hidden></div>
+      <div id="wing-voice" hidden></div>
       <div id="vitals">
         <div class="vitals-row">
           <div class="vitals-label"><span>HULL</span><span id="hp-val">— / —</span></div>
@@ -1116,6 +1120,9 @@
           <div id="dash-hint">[SPACE · SHIFT · A/LT]</div>
         </div>
         <div id="core-power"><kbd></kbd><strong></strong><span></span><i></i></div>
+        <button type="button" id="wing" aria-label="Switch Kite role">
+          <kbd>C</kbd><svg aria-hidden="true" viewBox="0 0 20 15"><path/></svg><strong></strong><span></span><i></i>
+        </button>
         <div id="aim-hud">
           <div id="aim-hud-top">
             <span id="aim-tier-val">FOCUS ×1.0</span>

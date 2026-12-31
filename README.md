@@ -38,12 +38,15 @@ In Rush, each gate restores your dash. The third fires a shockwave that clears s
 | Dash | `Space` or `Shift` | `A` or `LT` | Double-tap or cyan button |
 | Aim | Mouse | Right stick | Second finger |
 | Snipe, or hold to track | Left click | `RT` or `RB` | Tap or hold |
+| Switch Kite | `C` or click the role | `X` | Wing button |
 | Core Burst | `E` | `Y` | Purple Burst button |
 | Dead-Eye | `Q` or right click | `LB` | Gold button |
 | Pick a card | `1` `2` `3` | D-pad, then `A` | Tap |
 | Reroll or skip | `R` or `X` | `Y` or `B` | Tap |
 | Pin a recipe | `F` | `X` | Tap the recipe |
 | Pause | `Esc` | `Start` | Pause button |
+
+**[Kite](docs/PLAYERS_GUIDE.md#command-kite)** flies beside you. Press `C` to cycle between Strike, Guard and Gather. Try switching to Guard just before you fire a Burst to repair your hull. Every gem adds one charge and each parry adds five. All three roles upgrade at 24 and 96 charge.
 
 **Core Burst** starts ready. Press `E` for a piercing volley, rapid dashes, a defensive pulse or a lightning field, depending on your core. Dash through a pink shot or time a dash as the red lanes fire to cut six seconds off the 12-second recharge. See [the four powers and their medals](docs/PLAYERS_GUIDE.md#use-your-core-burst).
 

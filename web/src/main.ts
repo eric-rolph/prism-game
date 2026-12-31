@@ -7,6 +7,9 @@ import { ANOMALIES, FAMILIES, describeTreasure, treasureCard, treasureNames, tre
 import { drawCrossfire } from './crossfire.js';
 import { drawBossChallenge, FINALE_NAMES } from './bossChallenge.js';
 import './coreBurst.css';
+import './wing.css';
+import { createWingHud, wingHelp, wingStats } from './wing.js';
+import { drawWing } from './wingArt.js';
 import { finishMedals, paintMedals } from './medals.js';
 import { burstStats, createBurstHud, POWERS } from './coreBurst.js';
 import { RiftOverlay } from './rifts.js';
@@ -455,6 +458,7 @@ async function main(): Promise<void> {
   const burstHud = createBurstHud();
   const input = new Input(canvas);
   const audio = new AudioManager();
+  const wing = createWingHud(() => input.requestWing());
   const ghostNet = new GhostNetwork();
 
   // Pilot Callsign & Live Ghost Network Roster sync!
@@ -794,6 +798,7 @@ async function main(): Promise<void> {
     game.free();
     game = new Game(viewW, viewH, currentSeed);
     game.set_prism_core(selectedCore);
+    wing.reset();
     burstHud.reset(selectedCore, PRISM_CORES[selectedCore]!.color);
     if (practice) game.start_gauntlet_practice(entryPoint === 'star-eater');
     else game.focus_fusion(openingFusion.selected);
@@ -924,6 +929,7 @@ async function main(): Promise<void> {
         `<span>${formatCompact(dps)} DPS · PEAK ×${game.peak_kill_streak()}</span>` +
       `</div>` +
       `<div style="color:${PRISM_CORES[selectedCore]!.color};margin-bottom:8px">${POWERS[selectedCore]!.name} · ${burstStats(game)}<br>${POWERS[selectedCore]!.hint} ${input.usingTouch() ? 'Tap Burst' : input.hasGamepad() ? 'Press Y' : 'Press E'} to fire. Parry pink shots or red lanes with a dash to recharge 6s faster.</div>` +
+      wingHelp(game, input.usingTouch(), input.hasGamepad()) +
       `<div style="color:#ffaf9b;margin-bottom:8px">Pressure ${Math.floor(game.pressure()*100)}% · Move out of the red lanes or dash when the dotted lines meet.</div>` +
       (swarm.active ? `<div style="color:#ffc399;margin-bottom:8px">Swarm · ${swarm.active.toLocaleString()} active · ${game.swarm_kills().toLocaleString()} destroyed</div>` : '') +
       (game.is_rush() ? `<div class="gold-stats">★ ${game.rush_gold_links()} gold · +${game.rush_bonus()} pts · Best chain ${game.rush_peak_chain()}<br>After gate 2, go straight to 3 for up to 8 hull or take ★ → 3 in 2.5s for a sweeping laser.</div>` : '') +
@@ -1379,6 +1385,7 @@ async function main(): Promise<void> {
         `<div class="dossier-row"><span class="dossier-label">SURVIVAL TIME</span><span class="dossier-val">${timeStr} (RANK ${game.rank()})</span></div>` +
         `<div class="dossier-row"><span class="dossier-label">HOSTILES SHATTERED</span><span class="dossier-val">${game.kills_total()} (PEAK ×${peakStreak})</span></div>` +
         `<div class="dossier-row"><span class="dossier-label">${POWERS[selectedCore]!.name.toUpperCase()}</span><span class="dossier-val">${burstStats(game).toUpperCase()}</span></div>` +
+        `<div class="dossier-row"><span class="dossier-label">KITE LV ${game.wing_level()}</span><span class="dossier-val">${wingStats(game)}</span></div>` +
         (medals ? `<div class="dossier-row"><span class="dossier-label">CORE MEDALS</span><span class="dossier-val" style="color:#ffda80">${medals}</span></div>` : '') +
         `<div class="dossier-row"><span class="dossier-label">AVERAGE DPS</span><span class="dossier-val">${formatCompact(avgDps)} / s</span></div>` +
         `<div class="dossier-row"><span class="dossier-label">BOSSES / ${rush ? 'LINKS' : 'OBELISKS'}</span><span class="dossier-val">${bossKills} BOSS · ${rush ? `${game.rush_links()} / 15 LINKS` : `${obelisksCap} OBELISK`}${overclocks > 0 ? ` · ${overclocks} OC` : ''}</span></div>` +
@@ -1437,6 +1444,7 @@ async function main(): Promise<void> {
       `Peak foes: ${game.max_enemies_observed()} | Peak sprites: ${renderer.peakSprites}\n` +
       (swarm.peak ? `Peak swarm: ${swarm.peak} | Swarm destroyed: ${game.swarm_kills()}\n` : '') +
       `${POWERS[selectedCore]!.name}: ${burstStats(game)}\n` +
+      `Kite Lv ${game.wing_level()} · ${wingStats(game)}\n` +
       `Avg DPS: ${Math.round(avgDps)} | Bosses: ${bossKills} | ${rush ? `Links: ${game.rush_links()} | Gold: ${game.rush_gold_links()} (+${game.rush_bonus()}, best chain ${game.rush_peak_chain()})` : `Obelisks: ${obelisksCap}`} | Ghost Duels: ${duelsWon} (${opticalStacks} Optical Stacks)\n` +
       `Aim Tier: ${game.aim_tier()} (${aimAcc}% acc, Peak ×${game.peak_aim_combo()}) | Shards: ${shardText || 'none'}`;
   };
@@ -1671,6 +1679,10 @@ async function main(): Promise<void> {
     }
     game.set_input(ix, iy);
     game.set_dash_input(dashPressed);
+    if (input.consumeWing() && !deathShown) {
+      game.cycle_wing();
+      audio.playUiSelect();
+    }
     game.set_burst_input(input.consumeBurst());
     game.set_overdrive_input(overdrivePressed);
     game.set_aim_input(aim.offsetX, aim.offsetY, aim.active || input.usingTouch(), aim.clicked && !modalShown && !deathShown, aim.held && !modalShown && !deathShown);
@@ -1691,6 +1703,7 @@ async function main(): Promise<void> {
     const intensity = Math.min(1.0, totalShardLevels / 65.0 + game.pressure() * .48);
     const bossActive = game.boss_active();
     const eventBits = game.audio_event_bits();
+    wing.update(game, input.usingTouch(), padNow);
     const burstCharge = burstHud.update(game, eventBits, input.usingTouch(), padNow);
     if (game.is_rush()) rifts.update(game, eventBits, input.usingTouch(), padNow);
     const activeBits = game.active_synergy_bits();
@@ -2091,6 +2104,8 @@ async function main(): Promise<void> {
       },
     );
 
+    drawWing(overlayCanvas, game, viewW, viewH, shakeX, shakeY,
+      renderer.getQuality() === 'reduced', wing.color, wing.flash, wing.block);
     if (warning) drawCrossfire(overlayCanvas, game, viewW, viewH, shakeX, shakeY, renderer.getQuality() === 'reduced');
     drawBossChallenge(overlayCanvas, game, viewW, viewH, shakeX, shakeY, renderer.getQuality() === 'reduced');
 

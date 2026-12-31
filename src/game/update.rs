@@ -116,7 +116,9 @@ impl Game {
                 (self.player.dash_cooldown - dt * surge_dash_rate).max(0.0);
         }
 
+        let previous_casts = self.burst_casts();
         self.update_burst();
+        self.update_wing(self.burst_casts() != previous_casts);
         // Dash active — distance scales strongly with PhaseStep + Momentum + PhaseBlade core,
         // carving a luminous chromatic warp ribbon that slices enemies crossed!
         let prev_player_pos = self.player.pos;
@@ -1386,8 +1388,8 @@ impl Game {
         self.frost_fields.retain(|f| f.life < f.max_life);
 
         // XP gem collection — magnetize nearby gems, swept-collect touching ones.
-        let magnet_radius = self.gem_magnet_radius();
-        let magnet_speed = self.gem_magnet_speed();
+        let (magnet_radius, magnet_speed) =
+            self.wing_magnet(self.gem_magnet_radius(), self.gem_magnet_speed());
         let mut collected_xp: u32 = 0;
         let mut collected_count: u32 = 0;
         // Sweep each gem immediately after moving it. One pass and no copy of
@@ -1432,6 +1434,7 @@ impl Game {
             let gained = ((collected_xp as f32) * xp_mult).round().max(collected_xp as f32) as u32;
             self.xp += gained;
             self.gems_collected += collected_count;
+            self.wing_collect(collected_count);
             self.artifact_gems(collected_count);
             self.audio_gem_count += collected_count;
         }
