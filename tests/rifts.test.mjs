@@ -14,7 +14,7 @@ function harness() {
   const game = {
     wave: () => 0, timer: () => 3, rift_radius: () => 30, rift_time_left: () => 6,
     shake_x: () => 0, shake_y: () => 0, rift_x: i => 60 + i * 90, rift_y: () => 180,
-    hp: () => 98, max_hp: () => 100, rush_links: () => 0, rush_gold_links: () => 0,
+    hp: () => 97.6, max_hp: () => 100, rush_links: () => 0, rush_gold_links: () => 0,
     rift_gold_bonus: () => 250, rift_gold_left: () => 2.5, helios_left: () => 0,
     rift_charged: () => false, rift_step: () => 2,
   };

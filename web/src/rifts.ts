@@ -72,7 +72,8 @@ export class RiftOverlay {
       this.remaining = game.rift_time_left();
       this.radius = game.rift_radius();
       this.bonus = game.rift_gold_bonus();
-      this.repair = Math.min(8, Math.ceil(game.max_hp() - game.hp()));
+      // Match the vitals display for fractional damage and healing.
+      this.repair = Math.min(8, Math.round(game.max_hp()) - Math.ceil(game.hp()));
       const shakeX = game.shake_x(), shakeY = game.shake_y();
       for (let i = 0; i < (this.goldLeft > 0 ? 4 : 3); i++) {
         this.points[i]!.x = game.rift_x(i) + shakeX;
