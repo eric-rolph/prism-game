@@ -8,6 +8,7 @@ mod aim;
 mod anomaly;
 mod boss;
 mod combat;
+mod burst;
 mod crossfire;
 mod constants;
 mod enemies;
@@ -116,6 +117,7 @@ pub struct Game {
     dead_enemies: Vec<Enemy>,
     fleet: fleet::Fleet,
     crossfire: crossfire::Crossfire,
+    burst: burst::Burst,
     swarms: swarms::SwarmDirector,
     gpu_swarm: gpu_swarm::Swarm,
     beams: Vec<Beam>,
@@ -340,6 +342,7 @@ impl Game {
             dead_enemies: Vec::new(),
             fleet: fleet::Fleet::default(),
             crossfire: crossfire::Crossfire::default(),
+            burst: burst::Burst::default(),
             swarms: swarms::SwarmDirector::default(),
             gpu_swarm: gpu_swarm::Swarm::default(),
             aura_normals: Vec::new(),

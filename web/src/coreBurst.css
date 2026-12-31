@@ -1,0 +1,78 @@
+#core-power {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: .6em;
+  padding: .42em .45em .57em;
+  background: linear-gradient(90deg, #071127ee, #0711278a);
+  color: #cfdbf0;
+  font-size: 11px;
+  line-height: 1.15;
+  letter-spacing: .075em;
+  text-transform: uppercase;
+  box-shadow: inset 0 -3px #afc6f72a;
+}
+#core-power.ready, #core-power.active { color: var(--power); }
+#core-power.active { background: color-mix(in srgb, var(--power) 24%, #071127); }
+#core-power kbd {
+  font: 700 1em var(--font-display);
+  border: 1px solid currentColor;
+  padding: .08em .28em;
+  border-radius: 3px;
+}
+#core-power kbd:empty { display: none; }
+#core-power span { margin-left: auto; font-weight: 700; }
+#core-power i {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: var(--power);
+  transform-origin: left;
+}
+#core-power.ready i { box-shadow: 0 0 8px var(--power); }
+#parry-cue {
+  position: absolute;
+  top: calc(50% - 76px);
+  left: 50%;
+  transform: translateX(-50%);
+  font: 700 12px var(--font-display);
+  text-transform: uppercase;
+  letter-spacing: .1em;
+  color: #93ffdf;
+  text-shadow: 0 1px 4px #020513;
+  background: linear-gradient(90deg, transparent, #03182ad9 14% 86%, transparent);
+  padding: 3px 16px;
+  white-space: nowrap;
+}
+#core-detail .power-hint {
+  display: block;
+  color: #d4e4ff;
+  font-size: .88em;
+  line-height: 1.4;
+  margin-top: .32em;
+}
+.power-hint strong { color: var(--cc); }
+@media (max-width: 800px), (max-height: 550px) {
+  #core-power { font-size: 9px; letter-spacing: 0; gap: .34em; padding: 3px 1px 6px; }
+  #core-power strong { white-space: nowrap; }
+  #core-power kbd { padding: 0 2px; }
+}
+@media (max-height: 550px) and (orientation: landscape) {
+  #core-detail .power-hint { font-size: .82em; margin-top: 0; }
+  #title-screen footer { margin-top: 0; }
+}
+.core-card[data-medals]:not([data-medals=""])::before {
+  content: attr(data-medals);
+  position: absolute;
+  top: .65em;
+  left: .6em;
+  font-size: .75em;
+  line-height: 1;
+  letter-spacing: .1em;
+  color: #ffda80;
+  text-shadow: 0 0 6px #ffbb4580;
+}
+#lobby-dialog .medals { width: 100%; }
+#lobby-dialog .medals :is(td, th) { text-align: center; padding: .5em .2em; }
+#lobby-dialog .medals th:first-child { text-align: left; }
+.medals b { color: #ffda80; }

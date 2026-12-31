@@ -16,7 +16,7 @@ export function drawCrossfire(
   const radius = game.arena_radius();
   const reach = Math.min(Math.hypot(width,height) * .5 + 16, radius);
   const half = game.salvo_width();
-  const finale = game.finale_boss() > 0;
+  const canParry = game.dash_cooldown_pct() === 0 || game.finale_boss() > 0;
   const n = reduced ? 16 : count > 3 ? 24 : 36;
 
   ctx.save();
@@ -64,7 +64,7 @@ export function drawCrossfire(
     ctx.stroke();
     ctx.restore();
   }
-  if (finale && !flash) {
+  if (canParry && !flash) {
     // A fixed end stop and a closing arc give the parry a visible beat
     // even when the pilot is outside every band.
     const r = Math.min(width, height) < 500 ? 29 : 37;

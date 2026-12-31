@@ -105,6 +105,26 @@ impl Game {
         self.inner.set_input(x, y);
     }
 
+    pub fn set_burst_input(&mut self, pressed: bool) {
+        self.inner.set_burst_input(pressed);
+    }
+
+    pub fn burst_cooldown(&self) -> f32 {
+        self.inner.burst_cooldown()
+    }
+
+    pub fn burst_active(&self) -> f32 {
+        self.inner.burst_active()
+    }
+
+    pub fn burst_casts(&self) -> u32 {
+        self.inner.burst_casts()
+    }
+
+    pub fn parries(&self) -> u32 {
+        self.inner.parries()
+    }
+
     pub fn set_dash_input(&mut self, pressed: bool) {
         self.inner.set_dash_input(pressed);
     }

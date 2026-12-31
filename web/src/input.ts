@@ -23,6 +23,7 @@ export class Input {
   private readonly touch: TouchControls;
   private playing = false;
   private dashPending = false;
+  private burstPending = false;
   private overdrivePending = false;
   private pausePending = false;
 
@@ -53,6 +54,7 @@ export class Input {
   constructor(target: HTMLElement) {
     this.touch = new TouchControls(target, {
       dash: () => { this.dashPending = true; },
+      burst: () => { this.burstPending = true; },
       overdrive: () => { this.overdrivePending = true; },
       aim: (x, y, fire) => {
         this.aimX = x - window.innerWidth * 0.5;
@@ -72,6 +74,7 @@ export class Input {
       if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
         this.dashPending = true;
       }
+      if (e.code === 'KeyE' && !e.repeat) this.burstPending = true;
       if (e.code === 'KeyQ') {
         this.overdrivePending = true;
       }
@@ -137,9 +140,9 @@ export class Input {
     return this.touch.active;
   }
 
-  public updateTouch(dashCooldown: number, charge: number, deadeye: boolean,
+  public updateTouch(dashCooldown: number, burstCharge: number, charge: number, deadeye: boolean,
                      targets: Float32Array, camX: number, camY: number, arenaRadius: number): void {
-    this.touch.update(dashCooldown, charge, deadeye, targets, camX, camY, arenaRadius);
+    this.touch.update(dashCooldown, burstCharge, charge, deadeye, targets, camX, camY, arenaRadius);
   }
 
   /** Poll connected standard gamepads once per animation frame (supports Twin-Stick aiming!). */
@@ -212,7 +215,7 @@ export class Input {
     const btnLT = (pad.buttons[6]?.value ?? 0) > 0.45;
     const btnRT = (pad.buttons[7]?.value ?? 0) > 0.45;
     const btnStart = Boolean(pad.buttons[9]?.pressed);
-    if (ax || ay || rMag > STICK_DEADZONE || btnA || btnB || btnLB || btnRB || btnLT || btnRT || btnStart) {
+    if (ax || ay || rMag > STICK_DEADZONE || btnA || btnB || btnY || btnLB || btnRB || btnLT || btnRT || btnStart) {
       this.touch.setDevice(false);
     }
 
@@ -241,6 +244,8 @@ export class Input {
       this.padFireHeld = false;
     } else {
       // A or LT dashes; LB activates Dead-Eye Overdrive; RT or RB fires/tracks Precision Lance!
+      // Share the Y edge with reroll so closing a draft with Y held cannot cast.
+      if (this.playing && btnY && !this.prevPadReroll) this.burstPending = true;
       const dashNow = btnA || btnLT;
       if (dashNow && !this.prevPadDash) {
         this.dashPending = true;
@@ -293,6 +298,12 @@ export class Input {
     return [this.aimX, this.aimY];
   }
 
+  public consumeBurst(): boolean {
+    const pressed = this.burstPending;
+    this.burstPending = false;
+    return pressed;
+  }
+
   public consumeDash(): boolean {
     const p = this.dashPending;
     this.dashPending = false;
@@ -318,6 +329,7 @@ export class Input {
   public clearKeys(): void {
     this.keys.clear();
     this.touch.reset();
+    this.burstPending = false;
     this.padFireHeld = false;
     this.dashPending = false;
     this.overdrivePending = false;

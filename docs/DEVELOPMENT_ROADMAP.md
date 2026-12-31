@@ -1,5 +1,11 @@
 # Prism Development Roadmap
 
+## December 2026 Core Burst and dash parries
+
+- [Core Burst](PLAYERS_GUIDE.md#use-your-core-burst) gives each core an active attack in every mode. The simulation controls targeting, shield checks, hit timing and recharge. Projectile sweeps and the existing red lane timer award one parry per dash. The last dash step stops at the distance shown on the meter.
+- Three medals per core track single-run achievements on the device, separately from the score tables. Practice runs skip medal writes. New goals should preserve the existing records.
+- Regression coverage includes all four powers, retargeting across the globe seam, boss seals, the independent swarm attack queue and dash distances at 30, 60 and 144 Hz. Check real controller and phone comfort, especially reaching Burst while steering. Compare parries, casts and win rates by core before adjusting the 12-second cooldown.
+
 ## December 2026 gold routes and opening fusion pins
 
 - [Rift Rush](PLAYERS_GUIDE.md#pick-a-run) now offers a repair or a timed gold detour after gate 2. A gold finish adds a chain bonus and six seconds of Helios. Its rotating beam uses the same capsule for tactical fighters and the independent swarm, with the existing boss shield and seal rules.

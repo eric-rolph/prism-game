@@ -101,7 +101,7 @@ impl Game {
     // Index into the existing player-relative tangent grid. For crowd attacks,
     // score the nearest candidate in each angular sector by its live neighbors.
     // Only twelve local queries are needed even at peak swarm density.
-    fn fusion_target(&mut self, from: Vec2, cluster: bool, skip: f32) -> Option<Vec2> {
+    pub(in crate::game) fn fusion_target(&mut self, from: Vec2, cluster: bool, skip: f32) -> Option<Vec2> {
         self.ensure_spatial_grid();
         let local = nearest_globe_delta(self.player.pos, from);
         let reach = (self.screen_size.y * 0.64).clamp(365.0, 610.0);
@@ -161,7 +161,7 @@ impl Game {
         selection.or_else(boss).or_else(swarm)
     }
 
-    fn fusion_power(&self) -> f32 {
+    pub(in crate::game) fn fusion_power(&self) -> f32 {
         // Keep pace with the rising health curve without erasing boss phases.
         let minutes = (self.time / 60.0).min(18.0);
         self.global_damage_mult() * 1.24_f32.powf(minutes)

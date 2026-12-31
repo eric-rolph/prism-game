@@ -6,6 +6,9 @@ import { createConvergence, createFusions, createOpeningFusion, fusionReward, fu
 import { ANOMALIES, FAMILIES, describeTreasure, treasureCard, treasureNames, treasureSummary } from './treasures.js';
 import { drawCrossfire } from './crossfire.js';
 import { drawBossChallenge, FINALE_NAMES } from './bossChallenge.js';
+import './coreBurst.css';
+import { finishMedals, paintMedals } from './medals.js';
+import { burstStats, createBurstHud, POWERS } from './coreBurst.js';
 import { RiftOverlay } from './rifts.js';
 import init, { Game } from '../wasm/prism.js';
 import { Flights, SQUAD_STRIDE } from './fleet.js';
@@ -449,6 +452,7 @@ async function main(): Promise<void> {
   const swarm = new Swarm(getEl('swarm-layer') as HTMLCanvasElement, getEl('swarm-count'));
   const overlay = new OverlayRenderer(overlayCanvas);
   const rifts = new RiftOverlay();
+  const burstHud = createBurstHud();
   const input = new Input(canvas);
   const audio = new AudioManager();
   const ghostNet = new GhostNetwork();
@@ -492,7 +496,9 @@ async function main(): Promise<void> {
     const core = PRISM_CORES[idx]!;
     const detail = getEl('core-detail');
     detail.style.setProperty('--cc', core.color);
-    detail.innerHTML = `<b>${core.name}</b><span>${core.loadout}</span><br>${core.bonus}`;
+    const power = POWERS[idx]!;
+    detail.innerHTML = `<b>${core.name}</b><span>${core.loadout}</span><br>${core.bonus}` +
+      `<small class="power-hint"><strong>${power.name}</strong> · ${power.hint}</small>`;
     Array.from(coreGridEl.children).forEach((b, i) => b.setAttribute('aria-pressed', String(i === idx)));
   };
   PRISM_CORES.forEach((core, idx) => {
@@ -511,6 +517,7 @@ async function main(): Promise<void> {
     coreGridEl.appendChild(btn);
   });
   selectCore(selectedCore);
+  paintMedals(coreGridEl, coreLabels);
 
 
   const syncGhostsIntoWasm = (targetGame: Game): void => {
@@ -600,7 +607,7 @@ async function main(): Promise<void> {
 
   const drawStars = starfield();
   const dialog = setupDialogs((panel) => {
-    panel.innerHTML = '';
+    paintMedals(coreGridEl, coreLabels, panel);
     for (const rush of [true, false]) {
       const runs = readStoredRuns(rush);
       const header = document.createElement('h3');
@@ -787,6 +794,7 @@ async function main(): Promise<void> {
     game.free();
     game = new Game(viewW, viewH, currentSeed);
     game.set_prism_core(selectedCore);
+    burstHud.reset(selectedCore, PRISM_CORES[selectedCore]!.color);
     if (practice) game.start_gauntlet_practice(entryPoint === 'star-eater');
     else game.focus_fusion(openingFusion.selected);
     if (mode === 'rush') { game.enable_rush(); rifts.reset(); }
@@ -915,6 +923,7 @@ async function main(): Promise<void> {
         `<span>${practice ? 'Unranked practice' : MODES[mode].name} · ${escapeHtml(PRISM_CORES[game.prism_core()]?.name ?? 'PRISM CORE')} · #${game.seed()}</span>` +
         `<span>${formatCompact(dps)} DPS · PEAK ×${game.peak_kill_streak()}</span>` +
       `</div>` +
+      `<div style="color:${PRISM_CORES[selectedCore]!.color};margin-bottom:8px">${POWERS[selectedCore]!.name} · ${burstStats(game)}<br>${POWERS[selectedCore]!.hint} ${input.usingTouch() ? 'Tap Burst' : input.hasGamepad() ? 'Press Y' : 'Press E'} to fire. Parry pink shots or red lanes with a dash to recharge 6s faster.</div>` +
       `<div style="color:#ffaf9b;margin-bottom:8px">Pressure ${Math.floor(game.pressure()*100)}% · Move out of the red lanes or dash when the dotted lines meet.</div>` +
       (swarm.active ? `<div style="color:#ffc399;margin-bottom:8px">Swarm · ${swarm.active.toLocaleString()} active · ${game.swarm_kills().toLocaleString()} destroyed</div>` : '') +
       (game.is_rush() ? `<div class="gold-stats">★ ${game.rush_gold_links()} gold · +${game.rush_bonus()} pts · Best chain ${game.rush_peak_chain()}<br>After gate 2, go straight to 3 for up to 8 hull or take ★ → 3 in 2.5s for a sweeping laser.</div>` : '') +
@@ -1324,6 +1333,8 @@ async function main(): Promise<void> {
       ? { runs: [], isNewBest: false, storageOk: true } : saveRunSummary(summary);
     updateTitleBestBadge();
 
+    const medals = practice ? '' : finishMedals(game.prism_core(), game.burst_casts(), game.parries(), victory);
+    if (!practice) paintMedals(coreGridEl, coreLabels);
     const spectrumBarsHtml = ownedShards.length > 0
       ? ownedShards.slice(0, 8).map((s) =>
         `<div class="spectrum-bar-row">` +
@@ -1367,6 +1378,8 @@ async function main(): Promise<void> {
         `<div class="recap-section-title">${MODES[mode].name} · ${escapeHtml(coreName)} · #${game.seed()}</div>` +
         `<div class="dossier-row"><span class="dossier-label">SURVIVAL TIME</span><span class="dossier-val">${timeStr} (RANK ${game.rank()})</span></div>` +
         `<div class="dossier-row"><span class="dossier-label">HOSTILES SHATTERED</span><span class="dossier-val">${game.kills_total()} (PEAK ×${peakStreak})</span></div>` +
+        `<div class="dossier-row"><span class="dossier-label">${POWERS[selectedCore]!.name.toUpperCase()}</span><span class="dossier-val">${burstStats(game).toUpperCase()}</span></div>` +
+        (medals ? `<div class="dossier-row"><span class="dossier-label">CORE MEDALS</span><span class="dossier-val" style="color:#ffda80">${medals}</span></div>` : '') +
         `<div class="dossier-row"><span class="dossier-label">AVERAGE DPS</span><span class="dossier-val">${formatCompact(avgDps)} / s</span></div>` +
         `<div class="dossier-row"><span class="dossier-label">BOSSES / ${rush ? 'LINKS' : 'OBELISKS'}</span><span class="dossier-val">${bossKills} BOSS · ${rush ? `${game.rush_links()} / 15 LINKS` : `${obelisksCap} OBELISK`}${overclocks > 0 ? ` · ${overclocks} OC` : ''}</span></div>` +
         `<div class="dossier-row"><span class="dossier-label">GHOST DUELS / STACKS</span><span class="dossier-val" style="color:#ff8df2">${duelsWon} WON · ${opticalStacks} OPTICAL (+${game.optical_damage_bonus_pct()}% DMG) · SURGE T${game.surge_peak_tier()}</span></div>` +
@@ -1423,6 +1436,7 @@ async function main(): Promise<void> {
       `Build · ${[summary.loadout!.rule,...summary.loadout!.branches,...summary.loadout!.artifacts].join(' / ')}\n` +
       `Peak foes: ${game.max_enemies_observed()} | Peak sprites: ${renderer.peakSprites}\n` +
       (swarm.peak ? `Peak swarm: ${swarm.peak} | Swarm destroyed: ${game.swarm_kills()}\n` : '') +
+      `${POWERS[selectedCore]!.name}: ${burstStats(game)}\n` +
       `Avg DPS: ${Math.round(avgDps)} | Bosses: ${bossKills} | ${rush ? `Links: ${game.rush_links()} | Gold: ${game.rush_gold_links()} (+${game.rush_bonus()}, best chain ${game.rush_peak_chain()})` : `Obelisks: ${obelisksCap}`} | Ghost Duels: ${duelsWon} (${opticalStacks} Optical Stacks)\n` +
       `Aim Tier: ${game.aim_tier()} (${aimAcc}% acc, Peak ×${game.peak_aim_combo()}) | Shards: ${shardText || 'none'}`;
   };
@@ -1657,6 +1671,7 @@ async function main(): Promise<void> {
     }
     game.set_input(ix, iy);
     game.set_dash_input(dashPressed);
+    game.set_burst_input(input.consumeBurst());
     game.set_overdrive_input(overdrivePressed);
     game.set_aim_input(aim.offsetX, aim.offsetY, aim.active || input.usingTouch(), aim.clicked && !modalShown && !deathShown, aim.held && !modalShown && !deathShown);
     if (!modalShown && !deathShown) renderer.sampleFrame(rawDt);
@@ -1676,6 +1691,7 @@ async function main(): Promise<void> {
     const intensity = Math.min(1.0, totalShardLevels / 65.0 + game.pressure() * .48);
     const bossActive = game.boss_active();
     const eventBits = game.audio_event_bits();
+    const burstCharge = burstHud.update(game, eventBits, input.usingTouch(), padNow);
     if (game.is_rush()) rifts.update(game, eventBits, input.usingTouch(), padNow);
     const activeBits = game.active_synergy_bits();
     const activeEvoBits = game.active_evolution_bits();
@@ -1744,6 +1760,7 @@ async function main(): Promise<void> {
           obeliskProgress: game.obelisk_active() ? game.obelisk_progress() : 0,
           lowHp: musicLowHp,
         },
+        selectedCore,
       );
     }
 
@@ -1945,7 +1962,7 @@ async function main(): Promise<void> {
     const warning = game.salvo_count() > 0;
     const finalWave = !game.is_endless() && game.pressure() >= .93333;
     const slot = game.finale_boss();
-    const label = warning ? (slot ? 'DASH TO PARRY' : 'DODGE RED') : finalWave ? 'FINAL STAND' :
+    const label = warning ? (dashReady ? 'DASH TO PARRY' : 'DODGE RED') : finalWave ? 'FINAL STAND' :
       game.is_rush() ? 'RIFT RUSH' : `WAVE ${wave + 1}`;
     if (label !== lastWaveLabel) {
       waveLabelEl.textContent = label;
@@ -2013,7 +2030,7 @@ async function main(): Promise<void> {
     const shakeX = game.shake_x();
     const shakeY = game.shake_y();
     const arenaR = game.arena_radius();
-    input.updateTouch(dashPct, overdriveCharge, deadeyeActive, aimTargetsView, camX, camY, arenaR);
+    input.updateTouch(dashPct, burstCharge, overdriveCharge, deadeyeActive, aimTargetsView, camX, camY, arenaR);
     const lowHpFactor = maxHp > 0 ? Math.max(0, (0.30 - hp / maxHp) / 0.30) : 0;
 
     renderer.render(

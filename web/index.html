@@ -1062,7 +1062,7 @@
       </div>
       <footer>
         <span id="ghost-net-status"></span>
-        <div id="title-keys"><span><kbd>WASD</kbd> Move</span><span><kbd>Space</kbd> Dash</span><span><kbd>LMB</kbd> Snipe</span><span><kbd>Q</kbd> Dead-Eye</span></div>
+        <div id="title-keys"><span><kbd>WASD</kbd> Move</span><span><kbd>Space</kbd> Dash</span><span><kbd>LMB</kbd> Snipe</span><span><kbd>Q</kbd> Dead-Eye</span><span><kbd>E</kbd> Burst</span></div>
       </footer>
     </main>
 
@@ -1079,6 +1079,9 @@
       </div>
       <div id="controls-panel" hidden>
         <p>Glide past enemies while your prism fires automatically. Collect glowing diamonds to level up and choose a shard. Collect two different shards from one fusion to fire a new weapon. Take the third to reach tier II, then reach eight combined levels for tier III. Pin a recipe to guide future offers. At tier II, pick one permanent form or trade it for an artifact. Bonus vaults start at rank 4. Pause to review your run rule and powers.</p>
+        <h3>Core Burst</h3>
+        <p>Collect three medals per core. In one run, cast five times, parry three times or win with at least one parry. You can earn them separately. Check Run records for your progress.</p>
+        <p>Press E, use Y on a controller or tap Burst to fire your core’s special attack. It starts ready and recharges in 12 seconds. Dash through a pink shot or dash as the red lanes fire to parry. Each parry builds Surge and cuts six seconds off the recharge, once per dash.</p>
         <h3>Rift Rush</h3>
         <p>Fly through gates 1, 2 and 3 in order within eight seconds. Each gate restores your dash. Gate 3 unleashes a shockwave and restores up to 8 hull.</p>
         <p>For a gold route, touch the star and reach gate 3 within 2.5 seconds of gate 2. Trade the repair for six seconds of sweeping Helios laser fire and 250 bonus points. Chain gold routes for up to 500 extra points each. If the star fades, finish normally before the route closes.</p>
@@ -1089,6 +1092,7 @@
             <tr><td>Move</td><td>WASD / arrows</td><td>Left stick</td><td>Drag</td></tr>
             <tr><td>Dash</td><td>Space / Shift</td><td>A / LT</td><td>Double tap</td></tr>
             <tr><td>Snipe / track</td><td>Click / hold</td><td>Aim + RT</td><td>Tap / hold</td></tr>
+            <tr><td>Core Burst</td><td>E</td><td>Y</td><td>Burst</td></tr>
             <tr><td>Dead-Eye</td><td>Q / right click</td><td>LB</td><td>Gold button</td></tr>
             <tr><td>Pick shard</td><td>1 / 2 / 3</td><td>D-pad + A</td><td>Tap</td></tr>
             <tr><td>Pause</td><td>Esc</td><td>Start</td><td>Pause</td></tr>
@@ -1100,6 +1104,7 @@
 
     <!-- IN-GAME HUD -->
     <div id="hud" class="hidden">
+      <div id="parry-cue" hidden></div>
       <div id="vitals">
         <div class="vitals-row">
           <div class="vitals-label"><span>HULL</span><span id="hp-val">— / —</span></div>
@@ -1110,6 +1115,7 @@
           <div id="dash-bar"><div id="dash-fill"></div></div>
           <div id="dash-hint">[SPACE · SHIFT · A/LT]</div>
         </div>
+        <div id="core-power"><kbd></kbd><strong></strong><span></span><i></i></div>
         <div id="aim-hud">
           <div id="aim-hud-top">
             <span id="aim-tier-val">FOCUS ×1.0</span>

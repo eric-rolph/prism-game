@@ -33,6 +33,14 @@
   width: clamp(53px, 14vmin, 64px);
 }
 
+.touch-action.touch-burst {
+  --tone: 215 161 255;
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 11px);
+  width: clamp(50px, 13vmin, 62px);
+}
+
 .touch-action svg {
   display: block;
   width: 100%;
