@@ -2077,6 +2077,7 @@ async function main(): Promise<void> {
       camX, camY, shakeX, shakeY, arenaR,
       bossActive, game.boss_world_x(), game.boss_world_y(), bossLabel,
       {
+        touch: input.usingTouch(),
         rifts: game.is_rush() ? rifts : undefined,
         active: aim.active && !modalShown && !deathShown,
         offsetX: aim.offsetX,

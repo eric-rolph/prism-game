@@ -65,6 +65,7 @@ interface FloatingBanner {
 }
 
 export interface AimOverlayState {
+  touch?: boolean;
   rifts?: import('./rifts.js').RiftOverlay;
   active: boolean;
   offsetX: number;
@@ -206,13 +207,17 @@ export class OverlayRenderer {
     const ctx = this.ctx;
     const tier = BURST_TIERS[b.tier - 1];
     const small = this.compact;
-    const x = this.viewW / 2;
-    const y = this.viewH - (this.viewH < 510 ? 83 : small ? 157 : 141);
+    // Keep the counter above both rows of touch controls. Short phones
+    // have more space to their left than above them.
+    const narrow = aim.touch && this.viewW < 590;
+    const beside = narrow && this.viewH < 700;
+    const x = (this.viewW - (beside ? 152 : 0)) / 2;
+    const y = this.viewH - (beside ? 104 : narrow ? 222 : this.viewH < 510 ? 66 : small ? 157 : 141);
     const motion = b.reduced ? 0 : Math.max(0, 1 - b.pulse / .3);
     const fade = Math.min(1, (.95 - b.age) / .31);
-    const underAim = aim.active && Math.abs(aim.offsetX) < 112 &&
+    const underAim = aim.active && Math.abs(aim.offsetX + this.viewW * .5 - x) < 112 &&
       Math.abs(aim.offsetY + this.viewH * .5 - y) < 48;
-    const scale = (small ? .7 : 1) * (1 + motion ** 3 * .23);
+    const scale = (beside ? Math.min(.64, x / 190) : small ? .7 : 1) * (1 + motion ** 3 * .23);
 
     ctx.save();
     ctx.globalAlpha = fade * (underAim ? .28 : 1);
@@ -395,7 +400,8 @@ export class OverlayRenderer {
   }
 
   private get noticeY(): number {
-    return Math.min(this.viewH * 0.4, Math.max(this.compact ? 136 : 156, this.viewH * 0.17));
+    const min = this.viewW < 600 && this.viewH >= 510 ? 185 : this.compact ? 136 : 156;
+    return Math.min(this.viewH * 0.4, Math.max(min, this.viewH * 0.17));
   }
 
   /** Keep centered text inside the viewport, including near the globe's edges. */
