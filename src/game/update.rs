@@ -1038,6 +1038,9 @@ impl Game {
         self.update_extra_weapons(dt);
         self.update_artifacts(dt);
         self.update_anomaly(dt);
+        if rush {
+            self.update_helios(dt);
+        }
         self.update_fusions(dt);
         self.update_aim_trainer(dt, raw_dt, deadeye_was_active);
         // Resolve sniper fatalities before gem or rank healing in every mode.

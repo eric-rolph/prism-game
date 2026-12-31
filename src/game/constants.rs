@@ -177,6 +177,8 @@ pub(super) const AUDIO_THUNDERHEAD: u32 = 1 << 23;
 pub(super) const AUDIO_RAZOR_ORBIT: u32 = 1 << 24;
 pub(super) const AUDIO_SUNFALL: u32 = 1 << 25;
 pub(super) const AUDIO_EVENTIDE: u32 = 1 << 26;
+pub(super) const AUDIO_RIFT_STAR: u32 = 1 << 27;
+pub(super) const AUDIO_RIFT_GOLD: u32 = 1 << 28;
 
 // GPU SDF shape identifiers packed into CircleInstance::shape.
 pub(super) const SHAPE_ORB: f32 = 0.0;

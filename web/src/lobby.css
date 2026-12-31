@@ -147,6 +147,38 @@
 #core-detail { margin-top: 1.05em; font-size: .96em; color: #cad5eb; line-height: 1.58; }
 #core-detail b { color: var(--cc); font-size: 1.11em; }
 #core-detail span { color: #9dacce; font-size: .9em; padding-left: .8em; }
+#opening-fusion {
+  display: flex; gap: .45em; align-items: center;
+  margin-top: calc(var(--gap) * .6); padding-top: calc(var(--gap) * .5);
+  border-top: 1px solid #8295cf47;
+}
+#opening-fusion div { flex: 1; line-height: 1.25; }
+#opening-fusion strong { font-size: .92em; color: #d7e7ff; }
+#opening-fusion small { display: block; font-size: .8em; margin-top: .22em; color: #aabbdc; }
+#title-screen #opening-fusion button {
+  width: clamp(36px, 3.25vw, 52px); aspect-ratio: 1; justify-content: center;
+  border-radius: 7px; border: 1px solid #8197bb4d; background: #091023c9;
+  color: var(--fc);
+}
+#opening-fusion svg { width: 60%; }
+#title-screen #opening-fusion button:is(:hover, [aria-pressed=true]) {
+  border-color: var(--fc); background: color-mix(in srgb, var(--fc) 17%, #071226);
+}
+#title-screen #opening-fusion button[aria-pressed=true] { box-shadow: inset 0 -3px var(--fc); }
+@media (max-height: 820px) and (min-width: 781px) {
+  #title-screen { --gap: 16px; }
+  #launch h1 { margin-bottom: .6em; }
+}
+@media (max-width: 780px) {
+  #title-screen #launch { padding-top: clamp(44px, 14dvh, 32vw); }
+  #opening-fusion { gap: .35em; }
+  #title-screen #opening-fusion button { width: clamp(34px, 10vw, 44px); }
+  #opening-fusion div { min-height: 3.3em; }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  #title-screen #launch { padding-top: 0; }
+  #opening-fusion div { min-height: 0; }
+}
 #title-screen #btn-play {
   width: 100%; height: clamp(54px,7.4vh,82px); margin-top: var(--gap); position: relative;
   background: linear-gradient(108deg, #a3fbff, #67e9ff 52%, #70bcff);

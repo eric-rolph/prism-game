@@ -1,5 +1,11 @@
 # Prism Development Roadmap
 
+## December 2026 gold routes and opening fusion pins
+
+- [Rift Rush](PLAYERS_GUIDE.md#pick-a-run) now offers a repair or a timed gold detour after gate 2. A gold finish adds a chain bonus and six seconds of Helios. Its rotating beam uses the same capsule for tactical fighters and the independent swarm, with the existing boss shield and seal rules.
+- [Fusion pins](PLAYERS_GUIDE.md#build-a-fusion) can guide the first draft in Rush, Classic and Daily. Saved retries restore the opening choice. A mid-run change still applies to the next draft or reroll.
+- The steering test covers all four cores at 320×568, 844×390 and 1920×1080 without dashing. In human tests, track how often players notice the star, miss the gold clock but recover the repair, and change their starting pin after the first attempt. Compare gold chains across screen sizes before changing the 2.5-second window.
+
 ## December 2026 independent swarms
 
 - The [swarm guide](PLAYERS_GUIDE.md#fight-the-swarm) lists density targets and graphics limits. High targets 400,000 fighters before victory, two million at 20 minutes and up to twenty million from 25:00 through the entire gauntlet and overtime. The controller lowers density when GPU work backs up or the game misses its frame budget. Adapters that support a 240 MB storage binding can run the full ramp. Standard 128 MiB devices retain the ten-million ceiling.

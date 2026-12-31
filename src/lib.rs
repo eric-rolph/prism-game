@@ -135,6 +135,34 @@ impl Game {
         self.inner.rush_links()
     }
 
+    pub fn rush_gold_links(&self) -> u32 {
+        self.inner.rush_gold_links()
+    }
+
+    pub fn rush_peak_chain(&self) -> u32 {
+        self.inner.rush_peak_chain()
+    }
+
+    pub fn rush_bonus(&self) -> u32 {
+        self.inner.rush_bonus()
+    }
+
+    pub fn rift_gold_bonus(&self) -> u32 {
+        self.inner.rift_gold_bonus()
+    }
+
+    pub fn rift_gold_left(&self) -> f32 {
+        self.inner.rift_gold_left()
+    }
+
+    pub fn rift_charged(&self) -> bool {
+        self.inner.rift_charged()
+    }
+
+    pub fn helios_left(&self) -> f32 {
+        self.inner.helios_left()
+    }
+
     /// Next target (0..2) or -1 between routes.
     pub fn rift_step(&self) -> i32 {
         self.inner.rift_step()

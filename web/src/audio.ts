@@ -1,5 +1,5 @@
 import { Foley } from './foley.js';
-import { RIFT_OPEN, RIFT_TOUCH, RIFT_BURST, RIFT_EXPIRE } from './rifts.js';
+import { RIFT_OPEN, RIFT_TOUCH, RIFT_BURST, RIFT_EXPIRE, RIFT_STAR, RIFT_GOLD } from './rifts.js';
 // Unified Procedural Audio & Harmonic Soundtrack Controller for Prism.
 // Pairs the multi-section classic/modern MusicEngine with harmonically-locked crystalline SFX:
 //   - Gem pickups, Aim-Trainer flick hits, and Supernova detonations pull consonant pitches directly
@@ -491,6 +491,14 @@ export class AudioManager {
     if (eventBits & RIFT_TOUCH) {
       this.gateVoice++;
       this.playGlassBell(this.harmonicNote(this.gateVoice === 1 ? 4 : 6), .13, .46, 0, true);
+    }
+    if (eventBits & RIFT_STAR) {
+      this.playFilteredNoise('bandpass', 870, 5400, 2.5, .11, .22);
+      this.playGlassBell(this.harmonicNote(10), .12, .46, 0, true);
+    }
+    if (eventBits & RIFT_GOLD) {
+      this.playFilteredNoise('highpass', 4600, 540, 1.4, .12, .68);
+      this.playGlassBell(this.harmonicNote(13), .09, 1.3, 0, true);
     }
     if (eventBits & RIFT_BURST) {
       this.detail('rift');

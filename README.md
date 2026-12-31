@@ -26,6 +26,8 @@ Prism is a browser action roguelite. Steer a crystal around a globe, refract you
 
 In Rush, each gate restores your dash. The third fires a shockwave that clears shots, shatters nearby enemies and strikes an unsealed boss. A missed route costs only the bonus.
 
+**After gate 2, choose your finish.** Fly straight to 3 to repair up to 8 hull. For a gold route, touch the star and reach 3 within 2.5 seconds of passing 2. You trade the repair for a six-second spinning laser and 250–500 extra points. If the star fades, you can still take the repair before the route closes.
+
 [![Rift Rush with three numbered gates, a countdown and the Phase Blade core](docs/preview.png)](https://prism.ericrolph.workers.dev/)
 
 ## Controls
@@ -45,6 +47,8 @@ In Rush, each gate restores your dash. The third fires a shockwave that clears s
 **Dead-Eye** slows time while you sweep over up to six targets. With a mouse, keyboard or gamepad, the same button dashes until Dead-Eye is fully charged.
 
 ## Build a fusion
+
+On the launch screen, pin a fusion to get a matching offer in your first draft. Try **Sniper Lens + Sunfall**. You start with Lens, so taking Split or Chromatic fires your first sun.
 
 Choose two **different** shards from a row to fire a second weapon automatically. The third unlocks tier II. Reach eight combined levels across all three to hit tier III. Weapons stack, so you can run all four together.
 

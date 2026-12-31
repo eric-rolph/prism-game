@@ -40,6 +40,27 @@ fn relic_preview_matches_actual_pick_and_distinct_shards_are_required() {
 }
 
 #[test]
+fn lobby_pin_steers_first_hand_for_every_core_then_locks_during_combat() {
+    for core in 0..4 {
+        for (id, recipe) in RECIPES.iter().enumerate() {
+            let mut g = game();
+            g.set_prism_core(core);
+            g.focus_fusion(id as i32);
+            g.update(DT);
+            g.focus_fusion(-1);
+            assert_eq!(g.fusion_focus(), id as i32);
+            g.xp = g.xp_needed();
+            g.check_for_level_up();
+            assert!(g.level_choices.iter().any(|o| matches!(
+                o, Some(UpgradeOffer::Shard(k)) if recipe.contains(k) && g.inventory.level(*k) == 0
+            )));
+            g.focus_fusion(-1);
+            assert_eq!(g.fusion_focus(), -1);
+        }
+    }
+}
+
+#[test]
 fn pin_is_prospective_and_preserves_distinct_drafts_and_banishes() {
     let mut g = game();
     g.leveling_up = true;

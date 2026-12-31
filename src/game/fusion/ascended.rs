@@ -49,7 +49,7 @@ impl Game {
         });
     }
 
-    pub(super) fn piercing_link(
+    pub(in crate::game) fn piercing_link(
         &mut self,
         start: Vec2,
         end: Vec2,

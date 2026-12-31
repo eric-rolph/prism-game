@@ -87,7 +87,9 @@ impl Game {
     }
 
     pub fn focus_fusion(&mut self, id: i32) {
-        if self.leveling_up && !self.bonus_hand() {
+        // The lobby may steer the very first hand. Once play begins, only a
+        // regular draft can change the pin, and the current hand stays intact.
+        if (self.time == 0.0 || self.leveling_up) && !self.bonus_hand() {
             self.fusion.focus = (id >= 0 && self.focusable(id as usize)).then_some(id as usize);
         }
     }
