@@ -123,6 +123,7 @@ impl Game {
         self.player.dash_cooldown = 0.0;
         if self.boss_kills < 6 {
             self.blitz.as_mut().unwrap().bank += REWARD;
+            self.player.hp = (self.player.hp + 0.5 * self.player.max_hp).min(self.player.max_hp);
         } else {
             self.dead = true;
             self.leveling_up = false;

@@ -93,7 +93,10 @@ impl Game {
         let tiers = (0..4).map(|id| self.fusion_tier(id)).sum::<u8>();
         let power = self.global_damage_mult();
         let finale = self.finale_boss();
-        let rounds = if finale > 0 {
+        // Blitz has a predictable difficulty curve regardless of loadout.
+        let rounds = if self.is_blitz() {
+            1 + (self.boss_kills / 2) as u8
+        } else if finale > 0 {
             [5, 6, 7, 8, 10][(finale - 1) as usize]
         } else if tiers >= 8 || power >= 4.0 {
             3
@@ -155,7 +158,7 @@ impl Game {
         }
         // Catch glass cannons that have very few fusions but inflict lethal
         // bursts. Never insert a seal above the HP already committed.
-        if trial.round == 1
+        if self.blitz.is_none() && trial.round == 1
             && trial.hp >= boss.max_hp * 0.5
             && (trial.hp - boss.hp >= boss.max_hp * 0.48
                 || (trial.phase == Phase::Broken && boss.hp <= boss.max_hp * 0.5))
@@ -175,7 +178,7 @@ impl Game {
                 if trial.phase == Phase::Open {
                     trial.round += 1;
                     trial.charge(self.player.pos, self.screen_size);
-                    if trial.finale > 0 {
+                    if trial.finale > 0 || self.blitz.is_some() {
                         self.player.dash_cooldown = 0.0;
                     }
                     self.audio_event_bits |= AUDIO_BOSS_PHASE;

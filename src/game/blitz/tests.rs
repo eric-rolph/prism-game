@@ -95,8 +95,8 @@ fn death_animation_after_a_buzzer_beater_and_final_victory() {
 fn blitz_report() {
     // Use the same inputs available in the browser. Stay near the boss,
     // time dashes against seals and rotate wings after successful casts.
+    let mut best = [0; 4];
     for core in 0..4 {
-        let mut best = 0;
         for (w, h) in [(1280., 800.), (390., 844.)] {
             let mut g = game(core, 2026 + core as u32, w, h);
             for _ in 0..6500 {
@@ -110,10 +110,15 @@ fn blitz_report() {
                 let dir = g.boss_camera_pos() - g.camera();
                 let d = dir.length();
                 let dash = g.boss_trial_phase() == 1 && g.boss_trial_left() < 0.09;
-                let steer = if d > 170. || dash {
-                    dir.normalize_or_zero()
+                let forward = dir.normalize_or_zero();
+                let steer = if dash {
+                    forward.perp()
+                } else if d > 165. {
+                    forward
+                } else if d < 115. {
+                    -forward
                 } else {
-                    Vec2::ZERO
+                    forward.perp()
                 };
                 g.set_input(steer.x, steer.y);
                 g.set_dash_input(dash);
@@ -134,9 +139,10 @@ fn blitz_report() {
                 (0..6).map(|i| g.blitz_split(i)).collect::<Vec<_>>(),
                 g.boss_hp_pct()
             );
+            println!("damage {:?} refunds {} time {:.2}", g.damage_by_source, g.blitz_refunds(), g.blitz_elapsed());
             assert!(g.is_dead());
-            best = best.max(g.boss_kills);
+            best[core as usize] = best[core as usize].max(g.boss_kills);
         }
-        assert!(best >= 1);
     }
+    assert_eq!(best, [6; 4]);
 }
