@@ -79,6 +79,8 @@ impl Game {
 
         let rush = self.is_rush();
         let session_length = if rush { RUSH_LENGTH } else { SESSION_LENGTH };
+        let blitz = self.is_blitz();
+        if blitz { self.blitz_tick(dt); }
         self.time += dt;
         if rush {
             self.time = self.time.min(session_length);
@@ -303,7 +305,9 @@ impl Game {
 
         // Wave system with adaptive breather.
         let last_wave = self.wave;
-        let in_breather = if rush {
+        let in_breather = if blitz {
+            false
+        } else if rush {
             // Derive the route and wave clocks from run time, so frame-rate
             // differences don't move the course windows relative to bosses.
             self.wave = ((self.time / RUSH_WAVE) as u32).min((RUSH_LENGTH / RUSH_WAVE) as u32 - 1);
@@ -327,7 +331,9 @@ impl Game {
         if self.boss_breather_timer > 0.0 {
             self.boss_breather_timer = (self.boss_breather_timer - dt).max(0.0);
         }
-        if rush {
+        if blitz {
+            self.blitz_spawn();
+        } else if rush {
             self.update_rush_boss_window();
             self.update_rifts(prev_player_pos);
         } else {
@@ -343,14 +349,18 @@ impl Game {
         // checks for destroyed Hydra lobes. Commit the same seal floors here.
         self.reconcile_boss_trial();
         self.update_boss(dt);
+        if self.dead {
+            self.build_draw_buffers();
+            return;
+        }
         self.advance_boss_trial(dt);
-        self.advance_crossfire();
+        if !blitz { self.advance_crossfire(); }
         self.update_void_shockwaves(dt);
-        if !rush {
+        if !rush && !blitz {
             self.update_obelisk(dt);
         }
 
-        self.spawn_directed_wave(dt, in_breather);
+        if !blitz { self.spawn_directed_wave(dt, in_breather); }
 
         // Enemy AI.
         let player_pos = self.player.pos;
@@ -1490,7 +1500,14 @@ impl Game {
         // Hundreds of simultaneous kills must leave the next target readable.
         self.shake_amount = self.shake_amount.min(9.0);
         // Survival bonus (skipped once player chooses Endless Mode).
-        if !self.endless_mode && self.time >= session_length && !self.dead {
+        if blitz && self.blitz_expired() {
+            self.dead = true;
+            self.leveling_up = false;
+            self.score = self.compute_score();
+            self.build_draw_buffers();
+            return;
+        }
+        if !blitz && !self.endless_mode && self.time >= session_length && !self.dead {
             self.dead = true;
             // Credit a last-second kill even if the animation is unfinished.
             if self.boss.as_ref().is_some_and(|b| b.state == BossState::Dying) {

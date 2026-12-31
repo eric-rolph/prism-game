@@ -132,6 +132,12 @@ impl Game {
             self.next_endless_boss_time = self.time + 150.0;
             (cycle % 6, 1.35_f32.powi((cycle + 1) as i32), self.screen_size.length() * 0.48)
         };
+        let hp = [LATTICE_HP * 10.0, SENTINEL_HP * 4.5, SOVEREIGN_HP * 3.0,
+            HYDRA_HP_PER_LOBE * 2.2 * 3.0, ECLIPSE_HP * 1.6, VOID_PRISM_HP * 1.15][kind as usize];
+        self.spawn_duel_boss(kind, distance, hp * hp_scale);
+    }
+
+    pub(super) fn spawn_duel_boss(&mut self, kind: u32, distance: f32, hp: f32) {
         let angle = self.rng.angle();
         let dir = Vec2::new(angle.cos(), angle.sin());
         let mut pos = self.player.pos;
@@ -139,25 +145,22 @@ impl Game {
 
         match kind {
             0 => {
-                let hp = LATTICE_HP * 10.0 * hp_scale;
                 let mut b = make_boss_shell(BossKind::PrismLattice, pos, LATTICE_RADIUS, hp, 0.0, 0.0);
                 b.spoke_angle = self.rng.angle();
                 self.boss = Some(b);
             }
             1 => {
-                let hp = SENTINEL_HP * 4.5 * hp_scale;
                 let mut b = make_boss_shell(BossKind::Sentinel, pos, SENTINEL_RADIUS, hp, 0.0, 0.0);
                 b.shield_angle = self.rng.angle();
-                b.shield_hp = [SENTINEL_SHIELD_HP * 2.5 * hp_scale; 3];
+                b.shield_hp = [SENTINEL_SHIELD_HP * 2.5 * (hp / (SENTINEL_HP * 4.5)); 3];
                 self.boss = Some(b);
             }
             2 => {
-                let hp = SOVEREIGN_HP * 3.0 * hp_scale;
                 let b = make_boss_shell(BossKind::MirrorSovereign, pos, SOVEREIGN_RADIUS, hp, 0.0, 0.0);
                 self.boss = Some(b);
             }
             3 => {
-                let lobe = HYDRA_HP_PER_LOBE * 2.2 * hp_scale;
+                let lobe = hp / 3.0;
                 let total_hp = lobe * 3.0;
                 let mut b = make_boss_shell(
                     BossKind::Hydra,
@@ -174,12 +177,10 @@ impl Game {
                 self.boss = Some(b);
             }
             4 => {
-                let hp = ECLIPSE_HP * 1.6 * hp_scale;
                 let b = make_boss_shell(BossKind::ChronoEclipse, pos, ECLIPSE_RADIUS, hp, 0.0, 0.0);
                 self.boss = Some(b);
             }
             _ => {
-                let hp = VOID_PRISM_HP * 1.15 * hp_scale;
                 let mut b = make_boss_shell(BossKind::VoidPrism, pos, VOID_PRISM_RADIUS, hp, 0.0, 0.0);
                 b.fire_timer = VOID_PRISM_SHOCKWAVE_INTERVAL_P1;
                 self.boss = Some(b);
@@ -931,6 +932,7 @@ impl Game {
 
         self.record_finale_kill();
         self.boss_kills += 1;
+        self.blitz_clear();
         self.boss_breather_timer = BOSS_POST_BREATHER;
         self.shake_amount += 18.0;
         self.screen_flash = self.screen_flash.max(0.90);
@@ -939,7 +941,7 @@ impl Game {
 
         // Breaking the Void Prism pays a bonus and a relic, but the
         // final minute is still a survival challenge.
-        if boss.kind == BossKind::VoidPrism && !self.endless_mode && !self.is_rush() {
+        if boss.kind == BossKind::VoidPrism && !self.endless_mode && !self.is_rush() && !self.is_blitz() {
             self.void_cleared = true;
         }
         if !self.dead {
@@ -960,7 +962,7 @@ impl Game {
             });
         }
 
-        let reward_gem_count = if self.is_rush() {
+        let reward_gem_count = if self.is_rush() || self.is_blitz() {
             BOSS_REWARD_GEM_BASE_COUNT
         } else {
             BOSS_REWARD_GEM_BASE_COUNT * BOSS_REWARD_MULTIPLIER

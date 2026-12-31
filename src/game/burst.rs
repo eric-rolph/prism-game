@@ -61,6 +61,7 @@ impl Game {
         }
         self.burst.parried = true;
         self.burst.parries += 1;
+        self.blitz_parry();
         self.burst.ready_at = (self.burst.ready_at - COOLDOWN * 0.5).max(self.time);
         if !finale {
             self.add_surge_energy(0.75, SURGE_HOLD_COMPLETE);

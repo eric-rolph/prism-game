@@ -59,7 +59,7 @@ impl RiftRush {
 
 impl Game {
     pub fn enable_rush(&mut self) {
-        if self.time != 0.0 || self.is_rush() {
+        if self.time != 0.0 || self.is_rush() || self.is_blitz() {
             return;
         }
         self.rush = Some(RiftRush::default());

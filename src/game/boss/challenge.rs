@@ -356,6 +356,9 @@ impl Game {
             let position = boss.pos;
             self.hit_flash_positions.push(position);
             self.push_popup(position, damage, POPUP_BREAK);
+            if self.is_blitz() && self.player.dash_timer > 0.0 {
+                self.parry(false);
+            }
         } else {
             trial.phase = Phase::Missed;
             trial.left = 0.80;

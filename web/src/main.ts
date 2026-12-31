@@ -8,6 +8,8 @@ import { drawCrossfire } from './crossfire.js';
 import { drawBossChallenge, FINALE_NAMES } from './bossChallenge.js';
 import './coreBurst.css';
 import './wing.css';
+import './blitz.css';
+import { type BlitzResult, blitzResult, validBlitz, createBlitzHud, splitTable } from './blitz.js';
 import { createWingHud, wingHelp, wingStats, WING_COLORS } from './wing.js';
 import { drawWing } from './wingArt.js';
 import { finishMedals, paintMedals } from './medals.js';
@@ -149,6 +151,7 @@ interface StoredRunSummary {
   seed?: number;
   daily?: boolean;
   links?: number;
+  blitz?: BlitzResult;
   goldLinks?: number;
   openingFusion?: number;
   core?: number;
@@ -243,6 +246,7 @@ const isStoredRunSummary = (v: unknown): v is StoredRunSummary => {
     typeof r.peakRank === 'number' &&
     typeof r.kills === 'number' &&
     typeof r.bossKills === 'number' &&
+    (r.blitz === undefined || (r.links === undefined && validBlitz(r.blitz, r.bossKills))) &&
     typeof r.damageTaken === 'number' &&
     typeof r.barrierAbsorbed === 'number' &&
     typeof r.gems === 'number' &&
@@ -255,18 +259,25 @@ const isStoredRunSummary = (v: unknown): v is StoredRunSummary => {
 const compareRuns = (a: StoredRunSummary, b: StoredRunSummary): number => {
   if (a.score !== b.score) return b.score - a.score;
   if (a.outcome !== b.outcome) return a.outcome === 'VICTORY' ? -1 : 1;
+  if (a.blitz && b.blitz) {
+    const total = (b: BlitzResult) => b.splits.reduce((t, n) => t + n, 0);
+    return total(a.blitz) - total(b.blitz);
+  }
   if (a.timeSeconds !== b.timeSeconds) return b.timeSeconds - a.timeSeconds;
   if (a.peakRank !== b.peakRank) return b.peakRank - a.peakRank;
   return b.kills - a.kills;
 };
 
-const readStoredRuns = (rush = false): StoredRunSummary[] => {
+const recordsKey = (mode: Mode) => mode === 'blitz' ? 'prism.blitzRuns.v1'
+  : mode === 'rush' ? 'prism.rushRuns.v1' : BEST_RUNS_STORAGE_KEY;
+
+const readStoredRuns = (mode: Mode): StoredRunSummary[] => {
   try {
-    const raw = window.localStorage.getItem(rush ? 'prism.rushRuns.v1' : BEST_RUNS_STORAGE_KEY);
+    const raw = window.localStorage.getItem(recordsKey(mode));
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(isStoredRunSummary).sort(compareRuns).slice(0, MAX_STORED_RUNS);
+    return parsed.filter(isStoredRunSummary).filter(r => !!r.blitz === (mode === 'blitz')).sort(compareRuns).slice(0, MAX_STORED_RUNS);
   } catch {
     return [];
   }
@@ -277,14 +288,14 @@ const saveRunSummary = (summary: StoredRunSummary): {
   isNewBest: boolean;
   storageOk: boolean;
 } => {
-  const rush = summary.links !== undefined;
-  const prev = readStoredRuns(rush);
+  const board = summary.blitz ? 'blitz' : summary.links !== undefined ? 'rush' : 'classic';
+  const prev = readStoredRuns(board);
   const prevBest = prev[0];
   const isNewBest = !prevBest || compareRuns(summary, prevBest) < 0;
   const runs = [...prev, summary].sort(compareRuns).slice(0, MAX_STORED_RUNS);
   let storageOk = true;
   try {
-    window.localStorage.setItem(rush ? 'prism.rushRuns.v1' : BEST_RUNS_STORAGE_KEY, JSON.stringify(runs));
+    window.localStorage.setItem(recordsKey(board), JSON.stringify(runs));
   } catch {
     storageOk = false;
   }
@@ -456,6 +467,7 @@ async function main(): Promise<void> {
   const overlay = new OverlayRenderer(overlayCanvas);
   const rifts = new RiftOverlay();
   const burstHud = createBurstHud();
+  const blitzHud = createBlitzHud();
   const input = new Input(canvas);
   const audio = new AudioManager();
   const wing = createWingHud(() => input.requestWing());
@@ -612,10 +624,11 @@ async function main(): Promise<void> {
   const drawStars = starfield();
   const dialog = setupDialogs((panel) => {
     paintMedals(coreGridEl, coreLabels, panel);
-    for (const rush of [true, false]) {
-      const runs = readStoredRuns(rush);
+    for (const board of ['rush', 'blitz', 'classic'] as const) {
+      const rush = board === 'rush';
+      const runs = readStoredRuns(board);
       const header = document.createElement('h3');
-      header.textContent = rush ? 'Rift Rush' : 'Classic & Daily';
+      header.textContent = board === 'classic' ? 'Classic & Daily' : MODES[board].name;
       panel.append(header);
       if (!runs.length) {
         panel.insertAdjacentHTML('beforeend', '<p>Finish a run to record your score here.</p>');
@@ -623,9 +636,9 @@ async function main(): Promise<void> {
       runs.forEach((r, i) => {
         const row = document.createElement('div');
         row.className = 'record-line';
-        const info = rush ? `${r.links ?? 0} links${r.goldLinks ? ` · ★ ${r.goldLinks}` : ''}` : r.daily ? 'Daily' : 'Classic';
+        const info = r.blitz ? `${r.bossKills}/6 bosses · ${r.blitz.left.toFixed(1)}s left` : rush ? `${r.links ?? 0} links${r.goldLinks ? ` · ★ ${r.goldLinks}` : ''}` : r.daily ? 'Daily' : 'Classic';
         row.textContent = `${i + 1}.  ${formatTime(r.timeSeconds)}  ·  ${info}  ·  Rank ${r.peakRank}`;
-        if (r.loadout && typeof r.loadout.rule === 'string') {
+        if (!r.blitz && r.loadout && typeof r.loadout.rule === 'string') {
           row.append(document.createTextNode(' · ' + r.loadout.rule));
         }
         const pts = document.createElement('strong');
@@ -634,31 +647,38 @@ async function main(): Promise<void> {
         if (r.seed !== undefined) {
           const retry = document.createElement('button');
           retry.textContent = 'Retry';
-          retry.title = `Replay seed #${r.seed} in ${rush ? 'Rift Rush' : 'Classic'}`;
+          retry.title = `Replay seed #${r.seed} in ${MODES[board].name}`;
           retry.onclick = () => {
             dialog.close();
             if (r.core !== undefined) selectCore(r.core);
             // Previous daily seeds are practice runs, independent of today's Daily.
-            selectMode(rush ? 'rush' : 'classic');
+            selectMode(board);
             openingFusion.choose(r.openingFusion ?? -1);
             startNewRun(r.seed!);
           };
           row.append(retry);
         }
         panel.append(row);
+        if (r.blitz) {
+          const splits = document.createElement('details');
+          splits.innerHTML = '<summary>Fight times</summary>' + splitTable(r.blitz);
+          panel.append(splits);
+        }
       });
     }
   });
+  const openingFusion = createOpeningFusion(() => { ensureAudio(); audio.playUiSelect(); });
   const modeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-mode]'));
   let mode: Mode = 'rush';
   const updateTitleBestBadge = (): void => {
-    const best = readStoredRuns(mode === 'rush')[0];
+    const best = readStoredRuns(mode)[0];
     titleBestEl.textContent = best
-      ? `Best ${mode === 'rush' ? 'rush' : '15 min run'} · ${best.score.toLocaleString()} pts · Rank ${best.peakRank}`
+      ? `Best ${mode === 'blitz' ? 'Blitz' : mode === 'rush' ? 'rush' : '15 min run'} · ${best.score.toLocaleString()} pts · Rank ${best.peakRank}`
       : '';
   };
   const selectMode = (next: Mode): void => {
     mode = next;
+    openingFusion.setBlitz(next === 'blitz');
     if (mode === 'daily') daily = getDailySeedInfo();
     const entry = MODES[mode];
     modeButtons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === next)));
@@ -673,7 +693,9 @@ async function main(): Promise<void> {
       selectMode(b.dataset.mode as Mode);
     };
   }
-  selectMode(practice || (autoStart && urlParams.get('mode') !== 'rush') ? 'classic' : 'rush');
+  const requestedMode = urlParams.get('mode');
+  selectMode(practice ? 'classic' : requestedMode === 'blitz' ? 'blitz' :
+    autoStart && requestedMode !== 'rush' ? 'classic' : 'rush');
   btnPlay.disabled = false;
   btnPlay.querySelector('span')!.textContent = 'Start run';
 
@@ -763,7 +785,6 @@ async function main(): Promise<void> {
   let lastDuelsWon = 0;
   let lastGhostAlertId = -1;
 
-  const openingFusion = createOpeningFusion(() => { ensureAudio(); audio.playUiSelect(); });
   const fusions = createFusions(() => game, SHARDS, () => audio.playUiSelect());
   const convergence = createConvergence(pair => audio.playConvergence(pair));
   const resetHudCache = (): void => {
@@ -803,6 +824,8 @@ async function main(): Promise<void> {
     if (practice) game.start_gauntlet_practice(entryPoint === 'star-eater');
     else game.focus_fusion(openingFusion.selected);
     if (mode === 'rush') { game.enable_rush(); rifts.reset(); }
+    if (mode === 'blitz') game.enable_blitz();
+    blitzHud.reset(game.is_blitz());
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     hudEl.classList.toggle('rush', game.is_rush());
     bossHudEl.classList.remove('shown');
@@ -839,7 +862,7 @@ async function main(): Promise<void> {
     previousRule = game.anomaly_id();
     anomalyEl.title = effect;
     getEl('anomaly-name').textContent = rule;
-    if (!practice) overlay.announce(rule.toUpperCase(), color, effect);
+    if (!practice && !game.is_blitz()) overlay.announce(rule.toUpperCase(), color, effect);
     fpsFrames = 0;
     fpsLast = last = performance.now();
   };
@@ -932,6 +955,7 @@ async function main(): Promise<void> {
       wingHelp(game, input.usingTouch(), input.hasGamepad()) +
       `<div style="color:#ffaf9b;margin-bottom:8px">Pressure ${Math.floor(game.pressure()*100)}% · Move out of the red lanes or dash when the dotted lines meet.</div>` +
       (swarm.active ? `<div style="color:#ffc399;margin-bottom:8px">Swarm · ${swarm.active.toLocaleString()} active · ${game.swarm_kills().toLocaleString()} destroyed</div>` : '') +
+      (game.is_blitz() ? `<p>Beat six bosses. +12s per win. Parry for +1s up to three times per fight. Dash as the seal resolves to parry.</p>${splitTable(blitzResult(game))}` : '') +
       (game.is_rush() ? `<div class="gold-stats">★ ${game.rush_gold_links()} gold · +${game.rush_bonus()} pts · Best chain ${game.rush_peak_chain()}<br>After gate 2, go straight to 3 for up to 8 hull or take ★ → 3 in 2.5s for a sweeping laser.</div>` : '') +
       treasureSummary(game, true) + fusionSummary(game, true) + shardBars + synLine + evoLine + aimLine +
       `<div class="pause-perks">${OPTICAL_PERKS.map((perk, i) =>
@@ -1265,12 +1289,14 @@ async function main(): Promise<void> {
   // --- Bespoke Victory / Shattered Run Story Screen ----------------------
 
   const showDeathScreen = (victory: boolean): void => {
+    const blitz = game.is_blitz() ? blitzResult(game) : undefined;
+    const previous = blitz ? readStoredRuns('blitz')[0]?.blitz : undefined;
     if (victory) {
-      deathTitleEl.textContent = 'VICTORY';
+      deathTitleEl.textContent = blitz ? 'BLITZ CLEAR' : 'VICTORY';
       deathTitleEl.classList.add('victory-title');
-      btnContinueEndless.classList.toggle('shown', !game.is_rush());
+      btnContinueEndless.classList.toggle('shown', !game.is_rush() && !blitz);
     } else {
-      deathTitleEl.textContent = game.is_endless() ? 'ENDLESS FALL' : 'SHATTERED';
+      deathTitleEl.textContent = blitz?.timeout ? 'TIME UP' : game.is_endless() ? 'ENDLESS FALL' : 'SHATTERED';
       deathTitleEl.classList.remove('victory-title');
       btnContinueEndless.classList.remove('shown');
     }
@@ -1287,7 +1313,7 @@ async function main(): Promise<void> {
     const aimHits = game.aim_hits();
     const aimAcc = aimShots > 0 ? Math.round((aimHits / aimShots) * 100) : 0;
     const deathCauseIdx = game.death_cause();
-    const deathCause = !victory && deathCauseIdx >= 0
+    const deathCause = blitz?.timeout ? 'CLOCK EXPIRED' : !victory && deathCauseIdx >= 0
       ? (DAMAGE_SOURCE_NAMES[deathCauseIdx] ?? 'UNKNOWN')
       : undefined;
 
@@ -1303,6 +1329,7 @@ async function main(): Promise<void> {
       outcome: victory ? 'VICTORY' : 'DEATH',
       seed: game.seed(),
       daily: mode === 'daily',
+      blitz,
       links: game.is_rush() ? game.rush_links() : undefined,
       openingFusion: openingFusion.selected >= 0 ? openingFusion.selected : undefined,
       goldLinks: game.is_rush() ? game.rush_gold_links() : undefined,
@@ -1367,7 +1394,7 @@ async function main(): Promise<void> {
       `<div>` +
         `<div class="recap-section-title">OPTICAL BUILD SPECTRUM</div>` +
         treasureSummary(game) + fusionSummary(game) + spectrumBarsHtml + synRibbon + evoRibbon +
-        (game.is_rush()
+        (blitz ? splitTable(blitz, previous) : game.is_rush()
           ? `<div class="recap-section-title" style="margin-top:14px">RIFT ROUTES · ${game.rush_links()} / 15 LINKED</div>` + rifts.recap(game)
           : `<div class="recap-section-title" style="margin-top:14px">RANK OVER TIME · ${timeStr}</div>` + buildRankSparklineSvg(game, t / 60)) +
       `</div>`;
@@ -1397,7 +1424,7 @@ async function main(): Promise<void> {
         `<div class="dossier-row"><span class="dossier-label">PEAK LOAD</span><span class="dossier-val">${game.max_enemies_observed().toLocaleString()} FOES · ${renderer.peakSprites.toLocaleString()} SPRITES</span></div>` +
       (swarm.peak ? `<div class="dossier-row"><span class="dossier-label">SWARM</span><span class="dossier-val">${swarm.peak.toLocaleString()} PEAK · ${game.swarm_kills().toLocaleString()} DESTROYED</span></div>` : '') +
         (deathCause ? `<div class="dossier-row"><span class="dossier-label">FINAL BLOW</span><span class="dossier-val" style="color:#ff6b8b">${escapeHtml(deathCause)}</span></div>` : '') +
-        (practice ? '' : `<div class="best-run-panel"><div class="recap-section-title" style="margin-bottom:4px">${!storageOk ? 'SCORE NOT SAVED' : isNewBest ? '★ NEW PERSONAL BEST' : rush ? 'RIFT RUSH RECORDS' : '15 MIN RECORDS'}</div>${lbHtml}</div>`) +
+        (practice ? '' : `<div class="best-run-panel"><div class="recap-section-title" style="margin-bottom:4px">${!storageOk ? 'SCORE NOT SAVED' : isNewBest ? '★ NEW PERSONAL BEST' : blitz ? 'BLITZ RECORDS' : rush ? 'RIFT RUSH RECORDS' : '15 MIN RECORDS'}</div>${lbHtml}</div>`) +
       `</div>`;
 
     deathStatsEl.innerHTML = leftCol + rightCol;
@@ -1410,7 +1437,7 @@ async function main(): Promise<void> {
     else audio.playDeath();
 
     // Publish this run's Ghost Sniper profile to the live Cloudflare Ghost Roster!
-    if (!practice && !rush && (game.rank() >= 2 || game.score() >= 150)) {
+    if (!practice && !rush && !blitz && (game.rank() >= 2 || game.score() >= 150)) {
       const topShardStr = ownedShards[0] ? `${ownedShards[0].name} ${ownedShards[0].level}` : coreName;
       const inferredStyle = game.aim_drills_completed() >= 3 ? 2 : game.aim_tier() >= 3 ? 1 : 0;
       void ghostNet.submitRunGhost({
@@ -1444,6 +1471,7 @@ async function main(): Promise<void> {
       `Peak foes: ${game.max_enemies_observed()} | Peak sprites: ${renderer.peakSprites}\n` +
       (swarm.peak ? `Peak swarm: ${swarm.peak} | Swarm destroyed: ${game.swarm_kills()}\n` : '') +
       `${POWERS[selectedCore]!.name}: ${burstStats(game)}\n` +
+      (blitz ? `Blitz · ${blitz.left.toFixed(2)}s left · ${blitz.splits.map(n => n.toFixed(2)).join(' / ')}\n` : '') +
       `Kite Lv ${game.wing_level()} · ${wingStats(game)}\n` +
       `Avg DPS: ${Math.round(avgDps)} | Bosses: ${bossKills} | ${rush ? `Links: ${game.rush_links()} | Gold: ${game.rush_gold_links()} (+${game.rush_bonus()}, best chain ${game.rush_peak_chain()})` : `Obelisks: ${obelisksCap}`} | Ghost Duels: ${duelsWon} (${opticalStacks} Optical Stacks)\n` +
       `Aim Tier: ${game.aim_tier()} (${aimAcc}% acc, Peak ×${game.peak_aim_combo()}) | Shards: ${shardText || 'none'}`;
@@ -1462,7 +1490,7 @@ async function main(): Promise<void> {
   };
 
   btnContinueEndless.addEventListener('click', () => {
-    if (!deathShown || !game.is_victory() || game.is_rush()) return;
+    if (!deathShown || !game.is_victory() || game.is_rush() || game.is_blitz()) return;
     ensureAudio();
     audio.playUiSelect();
     game.continue_endless();
@@ -1589,7 +1617,7 @@ async function main(): Promise<void> {
         if (action === 'next' || action === 'prev') {
           (coreGridEl.children[(selectedCore + (action === 'next' ? 1 : 3)) % 4] as HTMLButtonElement).click();
         } else if (action === 'reroll') {
-          modeButtons[(modeButtons.findIndex(b => b.dataset.mode === mode) + 1) % 3]!.click();
+          modeButtons[(modeButtons.findIndex(b => b.dataset.mode === mode) + 1) % modeButtons.length]!.click();
         } else if (action === 'focus') openingFusion.cycle();
         else if (action === 'confirm') launch();
       }
@@ -1837,7 +1865,7 @@ async function main(): Promise<void> {
     if (eventBits & AUDIO_SHIELD_BREAK) overlay.announce('SHIELD SHATTERED', '#ffe26a', 'BOSS CORE EXPOSED');
 
     if (duelsWon > lastDuelsWon) {
-      if (!practice && !game.is_rush()) ghostNet.reportDuelWins(duelsWon - lastDuelsWon);
+      if (!practice && !game.is_rush() && !game.is_blitz()) ghostNet.reportDuelWins(duelsWon - lastDuelsWon);
       lastDuelsWon = duelsWon;
     }
 
@@ -1969,13 +1997,13 @@ async function main(): Promise<void> {
       lastDashDistPx = dashDistPx;
     }
 
-    const timerStr = formatTime(game.is_rush() ? Math.ceil(Math.max(0, 180 - game.timer())) : game.timer());
+    const timerStr = game.is_blitz() ? blitzHud.update(game) : formatTime(game.is_rush() ? Math.ceil(Math.max(0, 180 - game.timer())) : game.timer());
     if (timerStr !== lastTimerStr) { timerEl.textContent = timerStr; lastTimerStr = timerStr; }
     const wave = game.wave();
     const warning = game.salvo_count() > 0;
     const finalWave = !game.is_endless() && game.pressure() >= .93333;
     const slot = game.finale_boss();
-    const label = warning ? (dashReady ? 'DASH TO PARRY' : 'DODGE RED') : finalWave ? 'FINAL STAND' :
+    const label = game.is_blitz() ? `BLITZ · ${Math.min(6, game.boss_kills_count()+1)}/6` : warning ? (dashReady ? 'DASH TO PARRY' : 'DODGE RED') : finalWave ? 'FINAL STAND' :
       game.is_rush() ? 'RIFT RUSH' : `WAVE ${wave + 1}`;
     if (label !== lastWaveLabel) {
       waveLabelEl.textContent = label;
@@ -2062,6 +2090,7 @@ async function main(): Promise<void> {
         core: selectedCore,
         elapsed: game.timer(),
         bossMood: bossActive ? 1.0 : 0.0,
+        duel: game.is_blitz() ? Math.min(6, game.boss_kills_count() + 1) : 0,
       },
       [
         game.cam_normal_x(), game.cam_normal_y(), game.cam_normal_z(),

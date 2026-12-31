@@ -6,7 +6,7 @@ use loot::Artifact::*;
 
 impl Game {
     pub fn start_gauntlet_practice(&mut self, star_eater: bool) {
-        if self.time != 0.0 || self.rank != 0 || self.is_rush() || self.dead || self.endless_mode {
+        if self.time != 0.0 || self.rank != 0 || self.is_rush() || self.is_blitz() || self.dead || self.endless_mode {
             return;
         }
         self.endless_mode = true;

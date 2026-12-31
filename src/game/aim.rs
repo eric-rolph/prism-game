@@ -109,7 +109,7 @@ impl Game {
             self.active_ghost_id = -1;
             self.active_ghost_golden = false;
             self.aim_drill_cooldown -= dt;
-            if self.aim_drill_cooldown <= 0.0 {
+            if self.aim_drill_cooldown <= 0.0 && !self.is_blitz() {
                 self.spawn_next_aim_drill();
             }
         }

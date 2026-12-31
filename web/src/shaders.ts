@@ -883,6 +883,7 @@ uniform float u_arena_radius;
 uniform float u_time;
 uniform float u_intensity;
 uniform float u_boss_mood;
+uniform float u_duel;
 
 out vec4 fragColor;
 
@@ -916,6 +917,18 @@ vec3 starfield(vec2 screen) {
   dawn = mix(dawn, vec3(1.0, 0.64, 0.27), aurora);
   fire = mix(fire, vec3(0.58, 0.18, 0.88), aurora);
 
+  // Blitz arenas share the sky texture, with a different stellar corona
+  // for each duel. Keep the center dark so the seal rings stay distinct.
+  vec3 corona = u_duel < 1.5 ? vec3(.10,.69,1.) :
+    u_duel < 2.5 ? vec3(1.,.40,.055) :
+    u_duel < 3.5 ? vec3(.98,.10,.67) :
+    u_duel < 4.5 ? vec3(.07,.94,.53) :
+    u_duel < 5.5 ? vec3(.52,.21,1.) : vec3(1.,.105,.04);
+  if (u_duel > .5) {
+    ocean = mix(vec3(.085,.10,.51), corona, .46);
+    dawn = mix(vec3(.8,.92,1.), corona, .35);
+    fire = corona;
+  }
   // Curl dusty sheets around a bright, fragmented spine. Background stars
   // disappear into the thickest dust. Foreground motes drift faster.
   float h = min(u_resolution.x * 1.48, u_resolution.y);
@@ -943,6 +956,35 @@ vec3 starfield(vec2 screen) {
   space += stars(screen + u_drift * 0.135, 39.0, 0.22 + glow * 0.36);
   if (u_detail > 0.5) {
     space += stars(screen + u_drift * 0.30, 86.0, 0.44);
+  }
+  if (u_duel > .5) {
+    // Low orbit over a backlit planet. An elliptical debris belt passes
+    // behind the far side and in front of the near side.
+    vec2 anchor = vec2(.41, -.295);
+    if (u_resolution.x < u_resolution.y) anchor = vec2(.25, -.47);
+    vec2 offset = p - anchor + u_drift * .000015;
+    float tilt = -.42 + .095 * u_duel;
+    vec2 axis = vec2(cos(tilt),sin(tilt));
+    vec2 local = vec2(dot(axis,offset),dot(vec2(-axis.y,axis.x),offset));
+    float radius = .207 + .025 * sin(1.3 * u_duel);
+    float dist = length(local);
+    float limb = dist - radius;
+    float haze = max(limb,0.);
+    vec2 normal = local / max(dist,.001);
+    float sun = max(0.,dot(normal,vec2(-.6,.8)));
+    float ring = length(local * vec2(1., 4.3)) / radius;
+    float belt = smoothstep(1.19,1.24,ring) * (1. - smoothstep(1.95,2.12,ring));
+    float bands = .31 + .16 * sin(ring * 94.) + .08 * cos(ring * 157.);
+    float edge = exp(-abs(ring - 1.68) * 120.) + .4 * exp(-abs(ring - 2.18) * 160.);
+    float surface = smoothstep(-.002,.002,limb);
+    float opacity = local.y > 0. ? 1. : surface;
+    space += corona * (.035 + .21 * sun) * exp(-haze * 15.) * (.55 + wisps);
+    vec3 body = vec3(.001,.002,.012) + corona * (.008 + .055 * sun * sun) *
+        (gas * gas + .25) * exp(min(0.,limb)*12.);
+    space = mix(body,space,surface);
+    space += mix(corona,vec3(1.),.36) * (.05 + .80 * sun * sun) * exp(-abs(limb)*430.);
+    space += corona * (.03 + .24 * sun) * exp(-abs(limb)*116.);
+    space += mix(corona,vec3(1.),.16) * opacity * (bands * belt + edge) * (.18 + .31 * gas);
   }
   return space;
 }
