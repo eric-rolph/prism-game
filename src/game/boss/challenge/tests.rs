@@ -221,6 +221,7 @@ fn core_powers_respect_seal_floors() {
         g.boss.as_mut().unwrap().pos = Vec2::new(80.0, 0.0);
         g.set_burst_input(true);
         g.update_burst();
+        g.update_wing(true);
         assert_eq!(g.boss.as_ref().unwrap().lobe_hp, [1000.0; 3]);
     }
 }

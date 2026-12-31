@@ -121,6 +121,66 @@ impl Game {
         self.inner.burst_casts()
     }
 
+    pub fn cycle_wing(&mut self) {
+        self.inner.cycle_wing();
+    }
+
+    pub fn wing_role(&self) -> u8 {
+        self.inner.wing_role()
+    }
+
+    pub fn wing_charge(&self) -> u32 {
+        self.inner.wing_charge()
+    }
+
+    pub fn wing_level(&self) -> u8 {
+        self.inner.wing_level()
+    }
+
+    pub fn wing_marks(&self) -> u8 {
+        self.inner.wing_marks()
+    }
+
+    pub fn wing_triad(&self) -> f32 {
+        self.inner.wing_triad()
+    }
+
+    pub fn wing_triads(&self) -> u32 {
+        self.inner.wing_triads()
+    }
+
+    pub fn wing_shield_cd(&self) -> f32 {
+        self.inner.wing_shield_cd()
+    }
+
+    pub fn wing_vacuum(&self) -> f32 {
+        self.inner.wing_vacuum()
+    }
+
+    pub fn wing_shots(&self) -> u32 {
+        self.inner.wing_shots()
+    }
+
+    pub fn wing_blocked(&self) -> f32 {
+        self.inner.wing_blocked()
+    }
+
+    pub fn wing_repaired(&self) -> f32 {
+        self.inner.wing_repaired()
+    }
+
+    pub fn wing_gathered(&self) -> u32 {
+        self.inner.wing_gathered()
+    }
+
+    pub fn wing_angle(&self) -> f32 {
+        self.inner.wing_angle()
+    }
+
+    pub fn wing_radius(&self) -> f32 {
+        self.inner.wing_radius()
+    }
+
     pub fn parries(&self) -> u32 {
         self.inner.parries()
     }

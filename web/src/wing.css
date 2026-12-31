@@ -1,0 +1,77 @@
+#wing {
+  --wing: #ffc16e;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: .52em;
+  padding: .4em .45em .55em;
+  color: var(--wing);
+  background: linear-gradient(92deg, color-mix(in srgb,var(--wing) 15%,#030819),#040a1cdb);
+  box-shadow: inset 0 -2px #adcaff25;
+  cursor: pointer;
+  border: 0;
+  font: 600 11px/1.12 var(--font-display);
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  pointer-events: auto;
+}
+#hud.hidden #wing { visibility: hidden; }
+#wing:is(:hover,:focus-visible) { outline: 1px solid currentColor; }
+#wing kbd { padding: .08em .28em; border: 1px solid; border-radius: 3px; font: inherit; }
+#wing kbd:empty { display: none; }
+#wing strong { white-space: nowrap; }
+#wing span { margin-left: auto; color: #edf4ff; font-size: .92em; }
+#wing i { position: absolute; inset: auto 0 0; height: 2px; background: var(--wing); transform-origin: left; }
+#wing svg { width: 1.5em; height: 1.25em; fill: currentColor; }
+#wing-voice {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + clamp(80px, 21vmin, 103px));
+  transform: translateX(-50%);
+  color: var(--wing);
+  font: 700 12px/1.5 var(--font-display);
+  text-shadow: 0 1px 4px #05071e;
+  background: linear-gradient(90deg,transparent,#060b21db 15% 85%,transparent);
+  padding: 3px 26px;
+  white-space: nowrap;
+  letter-spacing: .045em;
+}
+.touch-action.touch-wing {
+  --tone: 108 255 218;
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 11px);
+  width: clamp(50px, 13vmin, 62px);
+}
+@media (max-width: 800px), (max-height: 550px) {
+  #wing { font-size: 9px; gap: .35em; padding: 3px 1px 5px; letter-spacing: 0; }
+  #wing kbd { padding: 0 2px; }
+  #wing-voice { font-size: 10px; }
+}
+@media (max-width: 375px) {
+  #wing svg { display: none; }
+}
+@media (max-height: 440px) {
+  #wing-voice { top: calc(50% + 78px); padding: 0 12px; }
+}
+#hud:has(#swarm-count:not([hidden])) #vitals::before {
+  content: "";
+  position: absolute;
+  inset: -10px -16px;
+  z-index: -1;
+  background: linear-gradient(100deg, #030819ce, #03081977 90%, transparent);
+  mask-image: linear-gradient(transparent, black 8% 94%, transparent);
+}
+.wing-marks { display: flex; gap: 5px; padding-inline: 2px; }
+.wing-marks b { width: 6px; height: 6px; rotate: 45deg; border: 1px solid currentColor; opacity: .52; color: #ffc16e; }
+.wing-marks b:nth-child(2) { color: #78eaff; }
+.wing-marks b:nth-child(3) { color: #84ffd1; }
+.wing-marks .earned { opacity: 1; box-shadow: 0 0 5px currentColor; background: currentColor; }
+@media (max-width: 800px), (max-height: 550px) {
+  .wing-marks { gap: 3px; }
+  .wing-marks b { width: 4px; height: 4px; }
+}
+@media (max-width: 350px) {
+  #wing { gap: 2px; }
+  #wing span { font-size: 8px; }
+}

@@ -73,3 +73,22 @@ describe('Floating combat labels', () => {
     assert.deepEqual(h.frame(), []);
   });
 });
+
+it('keeps the multikill counter clear of touch buttons on tall and short screens', () => {
+  const centers = [];
+  const ctx = new Proxy({
+    translate(x, y) { centers.push([x,y]); },
+    measureText: () => ({width: 95}),
+    createLinearGradient: () => ({addColorStop(){}}),
+  }, { get: (o,key) => o[key] ?? (()=>{}) });
+  globalThis.window = { matchMedia: () => ({matches:false}) };
+  const overlay = new OverlayRenderer({style:{},getContext:()=>ctx});
+  overlay.tallyKills(55, .016, true);
+  for (const [w,h] of [[320,568],[390,844],[844,390]]) {
+    overlay.resize(w,h,1);
+    overlay.drawBurst({touch:true});
+    const [x,y] = centers.at(-1);
+    assert.ok(x + 80 < w - 150 || y < h - 200, 'leave room for both rows of controls');
+    assert.ok(y > h / 2 + 95, 'stay below the wingmate');
+  }
+});

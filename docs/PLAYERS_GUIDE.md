@@ -6,6 +6,7 @@ Everything beyond the basics. For the controls and a quick start, see the [READM
 | --- | --- |
 | Modes, scoring and records | [Pick a run](#pick-a-run) |
 | Starting cores | [Choose a core](#choose-a-core) |
+| Your wingmate | [Command Kite](#command-kite) |
 | Burst, parries and medals | [Use your Core Burst](#use-your-core-burst) |
 | Weapons and recipes | [Build a fusion](#build-a-fusion) |
 | Tier II choices and artifacts | [Choose an ascension](#choose-an-ascension) |
@@ -47,6 +48,22 @@ The star restores your dash. You have 2.5 seconds from gate 2 to touch the star 
 | **Phase Blade** | Phase Step II and Momentum | Dash 25% farther and deal double damage on your trail |
 | **Refraction Nova** | Split and Mirror | Fire 15% faster in a wide fan, both forward and back |
 | **Resonance Conduit** | Cascade and Arc | Double mastery from won duels, and extra draft options |
+
+## Command Kite
+
+Kite orbits your pilot in every mode. Press **C**, use **X** on a gamepad, click the role under your Burst meter or tap **Wing**. Each press switches to the next role. You always start in Strike. During a draft, X on the gamepad still changes the pinned fusion.
+
+| Role | While selected | Extra effect when you cast a Burst |
+| --- | --- | --- |
+| **Strike** · amber | Fire a piercing beam at nearby bosses and enemies every 1.4, 1.15 or 0.9 seconds | Fire five beams in a fan |
+| **Guard** · blue | Block up to 14, 20 or 26 damage on one hit every six seconds, after barrier and armor | Repair 6, 8 or 10 hull |
+| **Gather** · mint | Pull gems from 125, 175 or 225 m farther away and draw them in 55% faster | Pull gems from at least 720 m away for two seconds |
+
+The three numbers in each row are for levels I, II and III. Collect **24 charge** to reach level II and **96** for level III. Every gem gives one charge, and every parry gives five. Charge lasts until the end of the run and upgrades all three roles together.
+
+**Complete a Triad.** Use a Burst in each role in any order. The amber, blue and mint diamonds light up as you cast. Repeating a role keeps your other diamonds. Lighting all three fires the fan, repairs hull and activates the vacuum together, then gives you all three ships for eight seconds. The shield keeps its six-second cooldown. The diamonds reset, and any new cast starts your next set. When the formation ends, Kite keeps your selected role.
+
+Try firing a Burst in Gather, then switching straight back to Strike. The vacuum keeps working for the full two seconds. Switching doesn’t refresh the shield or the firing timer. A failed seal challenge still damages you. Open Pause to see what Kite has fired, blocked, repaired and collected. The gem count includes all pickups while Gather or its vacuum was active.
 
 ## Use your Core Burst
 

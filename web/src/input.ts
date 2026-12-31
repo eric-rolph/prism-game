@@ -24,6 +24,7 @@ export class Input {
   private playing = false;
   private dashPending = false;
   private burstPending = false;
+  private wingPending = false;
   private overdrivePending = false;
   private pausePending = false;
 
@@ -55,6 +56,7 @@ export class Input {
     this.touch = new TouchControls(target, {
       dash: () => { this.dashPending = true; },
       burst: () => { this.burstPending = true; },
+      wing: () => this.requestWing(),
       overdrive: () => { this.overdrivePending = true; },
       aim: (x, y, fire) => {
         this.aimX = x - window.innerWidth * 0.5;
@@ -74,6 +76,7 @@ export class Input {
       if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
         this.dashPending = true;
       }
+      if (e.code === 'KeyC' && !e.repeat) this.requestWing();
       if (e.code === 'KeyE' && !e.repeat) this.burstPending = true;
       if (e.code === 'KeyQ') {
         this.overdrivePending = true;
@@ -215,7 +218,7 @@ export class Input {
     const btnLT = (pad.buttons[6]?.value ?? 0) > 0.45;
     const btnRT = (pad.buttons[7]?.value ?? 0) > 0.45;
     const btnStart = Boolean(pad.buttons[9]?.pressed);
-    if (ax || ay || rMag > STICK_DEADZONE || btnA || btnB || btnY || btnLB || btnRB || btnLT || btnRT || btnStart) {
+    if (ax || ay || rMag > STICK_DEADZONE || btnA || btnB || btnX || btnY || btnLB || btnRB || btnLT || btnRT || btnStart) {
       this.touch.setDevice(false);
     }
 
@@ -245,6 +248,7 @@ export class Input {
     } else {
       // A or LT dashes; LB activates Dead-Eye Overdrive; RT or RB fires/tracks Precision Lance!
       // Share the Y edge with reroll so closing a draft with Y held cannot cast.
+      if (btnX && !this.prevPadFocus) this.requestWing();
       if (this.playing && btnY && !this.prevPadReroll) this.burstPending = true;
       const dashNow = btnA || btnLT;
       if (dashNow && !this.prevPadDash) {
@@ -298,6 +302,16 @@ export class Input {
     return [this.aimX, this.aimY];
   }
 
+  public requestWing(): void {
+    if (this.playing) this.wingPending = true;
+  }
+
+  public consumeWing(): boolean {
+    const pressed = this.wingPending;
+    this.wingPending = false;
+    return pressed;
+  }
+
   public consumeBurst(): boolean {
     const pressed = this.burstPending;
     this.burstPending = false;
@@ -329,6 +343,7 @@ export class Input {
   public clearKeys(): void {
     this.keys.clear();
     this.touch.reset();
+    this.wingPending = false;
     this.burstPending = false;
     this.padFireHeld = false;
     this.dashPending = false;
