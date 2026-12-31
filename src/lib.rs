@@ -230,6 +230,14 @@ impl Game {
         self.inner.blitz_refunds()
     }
 
+    pub fn blitz_default(core: u8) -> u8 {
+        game::Game::blitz_default(core)
+    }
+
+    pub fn blitz_trades(&self) -> u8 {
+        self.inner.blitz_trades()
+    }
+
     pub fn blitz_opening(&self) -> i32 {
         self.inner.blitz_opening()
     }

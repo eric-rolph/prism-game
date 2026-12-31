@@ -31,7 +31,9 @@ fn opening_has_a_weapon_and_cannot_stack_modes() {
             g.update(DT);
             assert_eq!(g.boss_kind_index(), 3);
             assert_eq!(g.blitz_left(), 30.);
+            g.focus_fusion((weapon + 1) % 4);
             g.restart();
+            assert_eq!(g.fusion_focus(), pin);
             assert_eq!(g.blitz_left(), 30.);
             assert_eq!(g.blitz_opening(), weapon);
         }
@@ -92,7 +94,32 @@ fn death_animation_after_a_buzzer_beater_and_final_victory() {
 }
 
 #[test]
-fn blitz_report() {
+fn only_skipping_a_blitz_relic_buys_time_instead_of_healing() {
+    let mut g = game(0, 2026, 1280., 800.);
+    g.player.hp = 20.;
+    g.pending_relic_chests = 1;
+    g.check_for_level_up();
+    assert!(g.relic_chest_active());
+    g.reroll_level_up();
+    assert_eq!(g.blitz_trades(), 0);
+    g.skip_level_up();
+    g.skip_level_up();
+    assert_eq!(g.blitz_left(), 33.);
+    assert_eq!(g.blitz_trades(), 1);
+    assert_eq!(g.hp(), 20.);
+    g.leveling_up = true;
+    g.skip_level_up();
+    assert_eq!(g.blitz_left(), 33.);
+    assert_eq!(g.hp(), 26.);
+    g.pending_relic_chests = 1;
+    g.check_for_level_up();
+    g.select_shard(0);
+    assert_eq!(g.hp(), g.player.max_hp);
+    assert_eq!(g.blitz_left(), 33.);
+}
+
+#[test]
+fn every_core_can_clear_six_duels_with_normal_inputs() {
     // Use the same inputs available in the browser. Stay near the boss,
     // time dashes against seals and rotate wings after successful casts.
     let mut best = [0; 4];
@@ -139,7 +166,11 @@ fn blitz_report() {
                 (0..6).map(|i| g.blitz_split(i)).collect::<Vec<_>>(),
                 g.boss_hp_pct()
             );
-            println!("damage {:?} refunds {} time {:.2}", g.damage_by_source, g.blitz_refunds(), g.blitz_elapsed());
+            if g.is_victory() {
+                let combat: f32 = (0..6).map(|i| g.blitz_split(i)).sum();
+                assert!((combat + g.blitz_left() - (90. + g.blitz_refunds() as f32)).abs() < 0.02);
+                assert!(g.score() >= 60000);
+            }
             assert!(g.is_dead());
             best[core as usize] = best[core as usize].max(g.boss_kills);
         }

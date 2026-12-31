@@ -1264,7 +1264,7 @@ impl Game {
         let core = self.prism_core;
         let rush = self.is_rush();
         let blitz = self.is_blitz();
-        let pin = self.fusion.focus;
+        let pin = self.blitz.as_ref().and_then(|b| b.pin);
         let ghosts = self.ghost_profiles.clone();
         *self = Self::new(w, h, seed);
         self.ghost_profiles = ghosts;

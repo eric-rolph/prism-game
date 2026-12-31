@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import {validBlitz, blitzResult, createBlitzHud, splitTable} from '../web/src/blitz.ts';
 
 function harness() {
-  const state = {left:30, kills:0, hp:88, time:0, parries:0};
+  const state = {left:30, kills:0, hp:88, time:0, parries:0, trades:0};
   const g = {timer:()=>state.time, blitz_left:()=>state.left, hp:()=>state.hp,
     is_victory:()=>state.kills===6, boss_kills_count:()=>state.kills,
-    blitz_refunds:()=>state.parries, blitz_split:i=>[8.25,10,11,15,18,19][i]};
+    blitz_refunds:()=>state.parries, blitz_trades:()=>state.trades, blitz_split:i=>[8.25,10,11,15,18,19][i]};
   return {g,state};
 }
 
@@ -22,7 +22,7 @@ test('time expiry is distinct from destruction and a final buzzer win', () => {
   assert.equal(result.timeout,false);
   assert.equal(validBlitz(result,6),true);
   assert.equal(validBlitz(result,2),false);
-  for (const change of [{left:-1},{left:Infinity},{splits:[1,1,1,1,1,'<b>']},{refunds:19},{refunds:-1},{timeout:0}]) {
+  for (const change of [{left:-1},{left:Infinity},{splits:[1,1,1,1,1,'<b>']},{trades:6},{trades:-1},{refunds:19},{refunds:-1},{timeout:0}]) {
     assert.equal(validBlitz({...result,...change},6),false);
   }
 });
@@ -59,6 +59,9 @@ test('clock, duel markers and time rewards stay in sync through restart', () => 
   assert.equal(ui.update(g),'0.1');
   assert.equal(hud.classList['blitz-low'],true);
   assert.match(note.textContent,/Parry/);
+  state.trades=1;
+  ui.update(g);
+  assert.match(note.textContent,/Relic traded · \+3s/);
   ui.reset(false);
   assert.equal(note.hidden,true);
   assert.equal(hud.classList.blitz,false);

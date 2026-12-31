@@ -506,14 +506,17 @@ async function main(): Promise<void> {
     }
   } catch { /* ignore */ }
 
+  const openingFusion = createOpeningFusion(() => { ensureAudio(); audio.playUiSelect(); });
+  let mode: Mode = 'rush';
   const coreLabels = ['Sniper', 'Phase', 'Nova', 'Conduit'];
   const selectCore = (idx: number): void => {
     selectedCore = idx;
+    openingFusion.setBlitz(mode === 'blitz', Game.blitz_default(idx));
     const core = PRISM_CORES[idx]!;
     const detail = getEl('core-detail');
     detail.style.setProperty('--cc', core.color);
     const power = POWERS[idx]!;
-    detail.innerHTML = `<b>${core.name}</b><span>${core.loadout}</span><br>${core.bonus}` +
+    detail.innerHTML = `<b>${core.name}</b><span>${core.loadout}</span><br>${mode === 'blitz' && idx === 3 ? 'Start with two mastery stacks and extra draft options.' : core.bonus}` +
       `<small class="power-hint"><strong>${power.name}</strong> · ${power.hint}</small>`;
     Array.from(coreGridEl.children).forEach((b, i) => b.setAttribute('aria-pressed', String(i === idx)));
   };
@@ -667,9 +670,7 @@ async function main(): Promise<void> {
       });
     }
   });
-  const openingFusion = createOpeningFusion(() => { ensureAudio(); audio.playUiSelect(); });
   const modeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-mode]'));
-  let mode: Mode = 'rush';
   const updateTitleBestBadge = (): void => {
     const best = readStoredRuns(mode)[0];
     titleBestEl.textContent = best
@@ -678,7 +679,7 @@ async function main(): Promise<void> {
   };
   const selectMode = (next: Mode): void => {
     mode = next;
-    openingFusion.setBlitz(next === 'blitz');
+    selectCore(selectedCore);
     if (mode === 'daily') daily = getDailySeedInfo();
     const entry = MODES[mode];
     modeButtons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === next)));
@@ -944,18 +945,18 @@ async function main(): Promise<void> {
       ? `<div style="margin-top:4px;color:#ffba49">★ EVOLUTIONS · ${activeEvo.map(escapeHtml).join(' / ')}</div>`
       : '';
     const aimLine =
-      `<div style="margin-top:6px;color:#ff8df2">OPTICAL MASTERY · ${game.optical_stacks()} STACKS (+${game.optical_damage_bonus_pct()}% DMG) · PEAK SURGE T${game.surge_peak_tier()} · ${game.ghost_duels_won()} DUELS · ${acc}% ACC · DASH ${Math.round(game.dash_distance_px())}M</div>`;
+      `<div style="margin-top:6px;color:#ff8df2">OPTICAL MASTERY · ${game.optical_stacks()} STACKS (+${game.optical_damage_bonus_pct()}% DMG) · PEAK SURGE T${game.surge_peak_tier()}${game.is_blitz() ? '' : ` · ${game.ghost_duels_won()} DUELS`} · ${acc}% ACC · DASH ${Math.round(game.dash_distance_px())}M</div>`;
 
     pauseBuildEl.innerHTML =
       `<div style="display:flex;justify-content:space-between;color:#eefaff;margin-bottom:10px">` +
         `<span>${practice ? 'Unranked practice' : MODES[mode].name} · ${escapeHtml(PRISM_CORES[game.prism_core()]?.name ?? 'PRISM CORE')} · #${game.seed()}</span>` +
         `<span>${formatCompact(dps)} DPS · PEAK ×${game.peak_kill_streak()}</span>` +
       `</div>` +
-      `<div style="color:${PRISM_CORES[selectedCore]!.color};margin-bottom:8px">${POWERS[selectedCore]!.name} · ${burstStats(game)}<br>${POWERS[selectedCore]!.hint} ${input.usingTouch() ? 'Tap Burst' : input.hasGamepad() ? 'Press Y' : 'Press E'} to fire. Parry pink shots or red lanes with a dash to recharge 6s faster.</div>` +
+      `<div style="color:${PRISM_CORES[selectedCore]!.color};margin-bottom:8px">${POWERS[selectedCore]!.name} · ${burstStats(game)}<br>${POWERS[selectedCore]!.hint} ${input.usingTouch() ? 'Tap Burst' : input.hasGamepad() ? 'Press Y' : 'Press E'} to fire. Parry pink shots or ${game.is_blitz() ? 'seals' : 'red lanes'} with a dash to recharge 6s faster.</div>` +
       wingHelp(game, input.usingTouch(), input.hasGamepad()) +
-      `<div style="color:#ffaf9b;margin-bottom:8px">Pressure ${Math.floor(game.pressure()*100)}% · Move out of the red lanes or dash when the dotted lines meet.</div>` +
+      (game.is_blitz() ? '' : `<div style="color:#ffaf9b;margin-bottom:8px">Pressure ${Math.floor(game.pressure()*100)}% · Move out of the red lanes or dash when the dotted lines meet.</div>`) +
       (swarm.active ? `<div style="color:#ffc399;margin-bottom:8px">Swarm · ${swarm.active.toLocaleString()} active · ${game.swarm_kills().toLocaleString()} destroyed</div>` : '') +
-      (game.is_blitz() ? `<p>Beat six bosses. +12s per win. Parry for +1s up to three times per fight. Dash as the seal resolves to parry.</p>${splitTable(blitzResult(game))}` : '') +
+      (game.is_blitz() ? `<p>This fight · ${game.blitz_elapsed().toFixed(2)}s. Each win adds 12s. Trade a relic for 3s or take the upgrade for full hull. Dash through a seal at impact for +1s. Up to three parries per fight add time.</p>${splitTable(blitzResult(game))}` : '') +
       (game.is_rush() ? `<div class="gold-stats">★ ${game.rush_gold_links()} gold · +${game.rush_bonus()} pts · Best chain ${game.rush_peak_chain()}<br>After gate 2, go straight to 3 for up to 8 hull or take ★ → 3 in 2.5s for a sweeping laser.</div>` : '') +
       treasureSummary(game, true) + fusionSummary(game, true) + shardBars + synLine + evoLine + aimLine +
       `<div class="pause-perks">${OPTICAL_PERKS.map((perk, i) =>
@@ -1232,7 +1233,9 @@ async function main(): Promise<void> {
     const skipBtn = document.createElement('button');
     skipBtn.className = 'prism-btn ghost';
     skipBtn.type = 'button';
-    skipBtn.textContent = input.usingTouch() ? 'Skip +6 hull' : 'SKIP [X / B]  +6 HULL';
+    skipBtn.textContent = isRelic && game.is_blitz()
+      ? (input.usingTouch() ? 'Trade +3s' : 'TRADE [X / B]  +3s')
+      : input.usingTouch() ? 'Skip +6 hull' : 'SKIP [X / B]  +6 HULL';
     skipBtn.addEventListener('click', () => {
       audio.playUiSelect();
       takeDraft(null);
@@ -1415,8 +1418,10 @@ async function main(): Promise<void> {
         `<div class="dossier-row"><span class="dossier-label">KITE LV ${game.wing_level()}</span><span class="dossier-val">${wingStats(game)}</span></div>` +
         (medals ? `<div class="dossier-row"><span class="dossier-label">CORE MEDALS</span><span class="dossier-val" style="color:#ffda80">${medals}</span></div>` : '') +
         `<div class="dossier-row"><span class="dossier-label">AVERAGE DPS</span><span class="dossier-val">${formatCompact(avgDps)} / s</span></div>` +
-        `<div class="dossier-row"><span class="dossier-label">BOSSES / ${rush ? 'LINKS' : 'OBELISKS'}</span><span class="dossier-val">${bossKills} BOSS · ${rush ? `${game.rush_links()} / 15 LINKS` : `${obelisksCap} OBELISK`}${overclocks > 0 ? ` · ${overclocks} OC` : ''}</span></div>` +
-        `<div class="dossier-row"><span class="dossier-label">GHOST DUELS / STACKS</span><span class="dossier-val" style="color:#ff8df2">${duelsWon} WON · ${opticalStacks} OPTICAL (+${game.optical_damage_bonus_pct()}% DMG) · SURGE T${game.surge_peak_tier()}</span></div>` +
+        (blitz
+          ? `<div class="dossier-row"><span class="dossier-label">DUELS WON</span><span class="dossier-val">${bossKills} / 6 · ${blitz.left.toFixed(2)}s LEFT</span></div>`
+          : `<div class="dossier-row"><span class="dossier-label">BOSSES / ${rush ? 'LINKS' : 'OBELISKS'}</span><span class="dossier-val">${bossKills} BOSS · ${rush ? `${game.rush_links()} / 15 LINKS` : `${obelisksCap} OBELISK`}${overclocks > 0 ? ` · ${overclocks} OC` : ''}</span></div>` +
+        `<div class="dossier-row"><span class="dossier-label">GHOST DUELS / STACKS</span><span class="dossier-val" style="color:#ff8df2">${duelsWon} WON · ${opticalStacks} OPTICAL (+${game.optical_damage_bonus_pct()}% DMG) · SURGE T${game.surge_peak_tier()}</span></div>`) +
         `<div class="dossier-row"><span class="dossier-label">HULL DMG / SHIELD</span><span class="dossier-val">${dmgTaken} / ${barrierAbs}</span></div>` +
         (aimShots > 0 || game.aim_drills_completed() > 0
           ? `<div class="dossier-row"><span class="dossier-label">AIM MASTERY</span><span class="dossier-val" style="color:#ffd95e">TIER ${game.aim_tier()} · ${aimAcc}% ACC · PEAK ×${game.peak_aim_combo()}</span></div>`
@@ -1473,7 +1478,8 @@ async function main(): Promise<void> {
       `${POWERS[selectedCore]!.name}: ${burstStats(game)}\n` +
       (blitz ? `Blitz · ${blitz.left.toFixed(2)}s left · ${blitz.splits.map(n => n.toFixed(2)).join(' / ')}\n` : '') +
       `Kite Lv ${game.wing_level()} · ${wingStats(game)}\n` +
-      `Avg DPS: ${Math.round(avgDps)} | Bosses: ${bossKills} | ${rush ? `Links: ${game.rush_links()} | Gold: ${game.rush_gold_links()} (+${game.rush_bonus()}, best chain ${game.rush_peak_chain()})` : `Obelisks: ${obelisksCap}`} | Ghost Duels: ${duelsWon} (${opticalStacks} Optical Stacks)\n` +
+      `Avg DPS: ${Math.round(avgDps)} | Bosses: ${bossKills}` +
+      (blitz ? ` | Parries +${blitz.refunds}s | Relics +${blitz.trades*3}s\n` : ` | ${rush ? `Links: ${game.rush_links()} | Gold: ${game.rush_gold_links()} (+${game.rush_bonus()}, best chain ${game.rush_peak_chain()})` : `Obelisks: ${obelisksCap}`} | Ghost Duels: ${duelsWon} (${opticalStacks} Optical Stacks)\n`) +
       `Aim Tier: ${game.aim_tier()} (${aimAcc}% acc, Peak ×${game.peak_aim_combo()}) | Shards: ${shardText || 'none'}`;
   };
 
@@ -1911,7 +1917,7 @@ async function main(): Promise<void> {
       aimHudEl.classList.toggle('deadeye-ready', overdriveCharge >= 1.0 || deadeyeActive);
       const compact = viewW <= 800 || viewH <= 550;
       updateText(aimTierValEl, `FOCUS ×${focusMult.toFixed(1)}`);
-      updateText(aimComboValEl, `DUELS ${duelsWon} · ◆ ${opticalStacks}`);
+      updateText(aimComboValEl, game.is_blitz() ? `PARRIES +${game.blitz_refunds()}s` : `DUELS ${duelsWon} · ◆ ${opticalStacks}`);
       const tierClass = surgeTier > 0 ? `tier-${surgeTier}` : '';
       if (surgeWrapEl.className !== tierClass) surgeWrapEl.className = tierClass;
       const surge = `${Math.round(surgeEnergyPct * 100)}%`;

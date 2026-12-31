@@ -14,10 +14,16 @@ pub(super) struct Blitz {
     splits: [f32; 6],
     parries: u8,
     refunds: u8,
+    trades: u8,
+    pub(super) pin: Option<usize>,
     opening: usize,
 }
 
 impl Game {
+    pub fn blitz_default(core: u8) -> u8 {
+        [2, 1, 3, 0][PrismCore::from_index(core) as usize]
+    }
+
     pub fn enable_blitz(&mut self) {
         if self.time != 0.0 || self.dead || self.is_rush() || self.is_blitz() || self.endless_mode {
             return;
@@ -25,7 +31,7 @@ impl Game {
         let opening = self
             .fusion
             .focus
-            .unwrap_or([2, 1, 3, 0][self.prism_core as usize]);
+            .unwrap_or(Self::blitz_default(self.prism_core as u8) as usize);
         for &kind in &fusion::RECIPES[opening][..2] {
             self.inventory.upgrade(kind);
         }
@@ -36,6 +42,8 @@ impl Game {
             splits: [0.0; 6],
             parries: 0,
             refunds: 0,
+            trades: 0,
+            pin: self.fusion.focus,
             opening,
         });
     }
@@ -62,6 +70,22 @@ impl Game {
 
     pub fn blitz_refunds(&self) -> u8 {
         self.blitz.as_ref().map_or(0, |b| b.refunds)
+    }
+
+    pub fn blitz_trades(&self) -> u8 {
+        self.blitz.as_ref().map_or(0, |b| b.trades)
+    }
+
+    pub(super) fn trade_blitz_relic(&mut self) -> bool {
+        if !self.relic_chest_active {
+            return false;
+        }
+        let Some(b) = self.blitz.as_mut() else {
+            return false;
+        };
+        b.bank += 3.0;
+        b.trades += 1;
+        true
     }
 
     pub fn blitz_opening(&self) -> i32 {

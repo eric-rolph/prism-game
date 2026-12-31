@@ -10,12 +10,12 @@ const DUELS = [
   ['Void Prism', '#ff776b', 'M10 2 19 17H1ZM1 17l9-5 9 5M10 2v10'],
 ] as const;
 
-export type BlitzResult = { splits: number[]; left: number; refunds: number; timeout: boolean };
+export type BlitzResult = { splits: number[]; left: number; refunds: number; trades: number; timeout: boolean };
 
 export function blitzResult(game: Game): BlitzResult {
   return {
     splits: DUELS.slice(0, game.boss_kills_count()).map((_, i) => game.blitz_split(i)),
-    left: game.blitz_left(), refunds: game.blitz_refunds(),
+    left: game.blitz_left(), refunds: game.blitz_refunds(), trades: game.blitz_trades(),
     timeout: !game.is_victory() && game.blitz_left() <= 0 && game.hp() > 0,
   };
 }
@@ -24,8 +24,9 @@ export function validBlitz(data: unknown, kills: number): data is BlitzResult {
   if (!data || typeof data !== 'object') return false;
   const b = data as BlitzResult;
   return Array.isArray(b.splits) && b.splits.length <= DUELS.length && b.splits.length === kills &&
-    b.splits.every(n => Number.isFinite(n) && n >= 0 && n <= 109) &&
-    Number.isFinite(b.left) && b.left >= 0 && b.left <= 109 &&
+    b.splits.every(n => Number.isFinite(n) && n >= 0 && n <= 123) &&
+    Number.isFinite(b.left) && b.left >= 0 && b.left <= 123 &&
+    Number.isInteger(b.trades) && b.trades >= 0 && b.trades <= Math.min(5, kills) &&
     Number.isInteger(b.refunds) && b.refunds >= 0 && b.refunds <= 18 && typeof b.timeout === 'boolean';
 }
 
@@ -41,7 +42,7 @@ export function splitTable(b: BlitzResult, previous?: BlitzResult) {
     const diff = delta === null ? '' : `<em class="${delta <= 0 ? 'faster' : 'slower'}">${delta > 0 ? '+' : ''}${delta.toFixed(2)}</em>`;
     return `<div>${badge(i)}${name}<b>${time === undefined ? '—' : time.toFixed(2) + 's'}</b>${diff}</div>`;
   }).join('');
-  return `<div class="blitz-splits"><strong>${b.splits.length}/6 defeated · ${b.left.toFixed(2)}s left · +${b.refunds}s parries</strong>${rows}` +
+  return `<div class="blitz-splits"><strong>${b.splits.length}/6 defeated · ${b.left.toFixed(2)}s left · +${b.refunds}s parries${b.trades ? ` · +${3*b.trades}s trades` : ''}</strong>${rows}` +
     (previous?.splits.length ? '<small>Each split compared with your previous top run</small>' : '') + '</div>';
 }
 
@@ -50,11 +51,11 @@ export function createBlitzHud() {
   const note = document.getElementById('blitz-note')!;
   const hud = document.getElementById('hud')!;
   track.innerHTML = DUELS.map((_, i) => badge(i)).join('');
-  let current = -1, refunds = 0, until = 0;
+  let current = -1, refunds = 0, trades = 0, until = 0;
   return {
     reset(enabled: boolean) {
       current = -1;
-      refunds = until = 0;
+      refunds = trades = until = 0;
       hud.classList.toggle('blitz', enabled);
       hud.classList.remove('blitz-low');
       note.hidden = true;
@@ -76,6 +77,10 @@ export function createBlitzHud() {
       if (refunds !== game.blitz_refunds()) {
         refunds = game.blitz_refunds();
         if (!message) message = 'Parry · +1s';
+      }
+      if (trades !== game.blitz_trades()) {
+        trades = game.blitz_trades();
+        message = 'Relic traded · +3s';
       }
       if (message) {
         note.textContent = message;
