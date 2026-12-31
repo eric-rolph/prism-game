@@ -207,7 +207,10 @@ export function drawBossChallenge(
         : left <= 0.48 ? 'Dash now!' : 'Enter a mint ring or dash at impact';
 
   const panelW = Math.min(width - 20, compact ? 242 : 292);
-  ctx.translate(width / 2, height / 2 + Math.min(height * 0.32, 255));
+  const offset = game.is_blitz() && width < 520 && height > width
+    ? Math.min(height * .22, Math.max(80, height / 2 - 217))
+    : Math.min(height * .32, 255);
+  ctx.translate(width / 2, height / 2 + offset);
   ctx.fillStyle = 'rgba(3,12,28,.94)';
   ctx.strokeStyle = tint;
   ctx.lineWidth = 1;

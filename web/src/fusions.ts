@@ -130,6 +130,7 @@ export function createOpeningFusion(onPick: () => void) {
   const label = row.querySelector('strong')!;
   const hint = row.querySelector('small')!;
   let selected = -1;
+  let blitz = false, defaultId = -1;
   const buttons = WEAPONS.map(({ name, color, effects }, id) => {
     const button = document.createElement('button');
     button.type = 'button';
@@ -144,8 +145,9 @@ export function createOpeningFusion(onPick: () => void) {
 
   function choose(id: number) {
     selected = id;
-    const weapon = WEAPONS[id];
-    label.textContent = weapon ? `Pinned · ${weapon.name}` : 'Pin a fusion';
+    const weapon = WEAPONS[blitz && id < 0 ? defaultId : id];
+    label.textContent = blitz ? `${id < 0 ? 'Auto' : 'Equip'} · ${weapon!.name}`
+      : weapon ? `Pinned · ${weapon.name}` : 'Pin a fusion';
     label.style.color = weapon?.color ?? '';
     hint.textContent = weapon ? weapon.effects[0]! : 'Guide your first shard offer';
     buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(id === i)));
@@ -154,6 +156,16 @@ export function createOpeningFusion(onPick: () => void) {
   choose(-1);
   return {
     choose,
+    setBlitz(on: boolean, coreDefault: number) {
+      defaultId = coreDefault;
+      blitz = on;
+      row.setAttribute('aria-label', on ? 'Choose a starting weapon' : 'Pin a fusion for your first draft');
+      buttons.forEach((button,i) => {
+        const weapon = WEAPONS[i]!;
+        button.setAttribute('aria-label', `${on ? 'Equip' : 'Pin'} ${weapon.name}. ${weapon.effects[0]}`);
+      });
+      choose(selected);
+    },
     get selected() { return selected; },
     cycle() { onPick(); choose(selected + 1 === buttons.length ? -1 : selected + 1); },
   };

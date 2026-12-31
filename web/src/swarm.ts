@@ -184,6 +184,9 @@ export class Swarm {
   }
 
   beforeUpdate(game: Game) {
+    // Blitz uses only the boss and its own reinforcements. reset() retires
+    // the previous run's pools and discards late feedback.
+    if (game.is_blitz()) return;
     if (this.enabled !== !!this.gpu) {
       this.enabled = !!this.gpu;
       game.set_swarm_active(this.enabled);

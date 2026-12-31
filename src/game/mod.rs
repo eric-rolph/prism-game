@@ -8,6 +8,7 @@ mod aim;
 mod anomaly;
 mod boss;
 mod combat;
+mod blitz;
 mod burst;
 mod crossfire;
 mod constants;
@@ -192,6 +193,7 @@ pub struct Game {
     halo_trail_timer: f32,
     wave_event_fired: bool,
     rush: Option<rush::RiftRush>,
+    blitz: Option<blitz::Blitz>,
     prism_cannon_timer: f32,
     lattice_spawned: bool,
     sentinel_spawned: bool,
@@ -460,6 +462,7 @@ impl Game {
             halo_trail_timer: 0.0,
             wave_event_fired: false,
             rush: None,
+            blitz: None,
             prism_cannon_timer: 0.0,
             damage_taken: 0.0,
             barrier_absorbed: 0.0,
@@ -894,6 +897,9 @@ impl Game {
     }
 
     pub fn is_victory(&self) -> bool {
+        if self.is_blitz() {
+            return self.dead && self.boss_kills == 6 && self.player.hp > 0.0;
+        }
         if self.is_rush() {
             return self.dead && self.time >= RUSH_LENGTH && self.player.hp > 0.0;
         }
@@ -905,7 +911,7 @@ impl Game {
     }
 
     pub fn continue_endless(&mut self) {
-        if self.is_rush() || !self.is_victory() {
+        if self.is_blitz() || self.is_rush() || !self.is_victory() {
             return;
         }
         self.endless_mode = true;
@@ -1257,12 +1263,17 @@ impl Game {
         let seed = self.rng.next_u32();
         let core = self.prism_core;
         let rush = self.is_rush();
+        let blitz = self.is_blitz();
+        let pin = self.blitz.as_ref().and_then(|b| b.pin);
         let ghosts = self.ghost_profiles.clone();
         *self = Self::new(w, h, seed);
         self.ghost_profiles = ghosts;
         self.set_prism_core(core as u8);
         if rush {
             self.enable_rush();
+        } else if blitz {
+            self.fusion.focus = pin;
+            self.enable_blitz();
         }
     }
 }

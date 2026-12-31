@@ -3,7 +3,7 @@
 [![Play Live](https://img.shields.io/badge/Play%20Live-prism.ericrolph.workers.dev-38bdf8)](https://prism.ericrolph.workers.dev/)
 [![Rust + WASM](https://img.shields.io/badge/Rust-WebAssembly%20%2B%20GLSL-f97316?logo=rust&logoColor=white)](https://github.com/eric-rolph/prism-game)
 
-Prism is a browser action roguelite. Steer a crystal around a globe, refract your auto-fire through shards, and duel ghost snipers. Choose a three-minute score chase or the full six-boss run.
+Prism is a browser action roguelite. Steer a crystal around a globe, refract your auto-fire through shards, and duel ghost snipers. Chase a score in Rift Rush, race through six duels in Boss Blitz or build toward Endless in Classic and Daily.
 
 **[▶ Play Prism](https://prism.ericrolph.workers.dev/)** · [Player's guide](docs/PLAYERS_GUIDE.md) · [How it works](docs/HOW_IT_WORKS.md)
 
@@ -21,6 +21,7 @@ Prism is a browser action roguelite. Steer a crystal around a globe, refract you
 | Run | Length | What you do |
 | --- | --- | --- |
 | **Rift Rush** | 3 min | Steer through gates 1, 2 and 3 in order within eight seconds. A new route opens every 12 seconds. Three bosses |
+| **[Boss Blitz](https://prism.ericrolph.workers.dev/?mode=blitz)** | 6 duels | Start with a fusion and 20 seconds. Win a duel for five more seconds, parry for one or trade a relic for three |
 | **Classic** | 15 min | Survive six bosses, golden obelisks and ghost duels, then carry on into Endless if you like |
 | **Daily** | 15 min | Classic rules, with one shared starting seed per UTC day |
 
@@ -83,7 +84,7 @@ If the game runs slowly, set **FX** to **Balanced** or **Reduced** in Settings. 
 
 Prism has no sign-in. When a Classic or Daily run ends at rank 2 or higher, or with at least 150 points, the game uploads a ghost of it. Your run can then appear as a sniper in other players' arenas. Other players can see your callsign, core, top shard, rank and scores. The server also stores your IP address with the run and uses it to limit how many ghosts each address can keep.
 
-You can change your callsign on the launch screen. Rift Rush and practice runs are not uploaded. Your records list is stored in your browser.
+You can change your callsign on the launch screen. Rift Rush, Boss Blitz and practice runs stay local. Your records list is stored in your browser.
 
 ## Run it locally
 
@@ -99,7 +100,7 @@ npm ci
 npm run dev
 ```
 
-Open `http://localhost:5173`. For a repeatable start, open `/?seed=2026&mode=rush`, or `/?seed=2026` for Classic.
+Open `http://localhost:5173`. For a repeatable start, open `/?seed=2026&mode=rush`, `/?seed=2026&mode=blitz` or `/?seed=2026` for Classic.
 
 `cargo test` runs the simulation tests. Local runs use the built-in ghosts and any saved in your browser.
 

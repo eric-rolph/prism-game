@@ -1549,7 +1549,9 @@ impl Game {
     /// Damage the player. Barrier absorbs the full raw hit first; Armor reduces
     /// whatever leaks through. Thorns fires after HP loss.
     pub(super) fn apply_damage_to_player(&mut self, raw_damage: f32, source: DamageSource) {
-        let mut remaining = raw_damage;
+        // Duels start at rank zero, well before a normal boss build.
+        // Failed seals still pierce defenses at their usual strength.
+        let mut remaining = if self.is_blitz() { raw_damage * 0.40 } else { raw_damage };
 
         // Barrier absorbs raw damage before any reduction.
         if self.player.barrier_hp > 0.0 {

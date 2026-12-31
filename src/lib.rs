@@ -202,6 +202,46 @@ impl Game {
     }
 
     /// Opt into a three-minute Rift Rush before the first simulation tick.
+    pub fn enable_blitz(&mut self) {
+        self.inner.enable_blitz();
+    }
+
+    pub fn blitz_split(&self, index: u8) -> f32 {
+        self.inner.blitz_split(index)
+    }
+
+    pub fn is_blitz(&self) -> bool {
+        self.inner.is_blitz()
+    }
+
+    pub fn blitz_left(&self) -> f32 {
+        self.inner.blitz_left()
+    }
+
+    pub fn blitz_elapsed(&self) -> f32 {
+        self.inner.blitz_elapsed()
+    }
+
+    pub fn blitz_fighting(&self) -> bool {
+        self.inner.blitz_fighting()
+    }
+
+    pub fn blitz_refunds(&self) -> u8 {
+        self.inner.blitz_refunds()
+    }
+
+    pub fn blitz_default(core: u8) -> u8 {
+        game::Game::blitz_default(core)
+    }
+
+    pub fn blitz_trades(&self) -> u8 {
+        self.inner.blitz_trades()
+    }
+
+    pub fn blitz_opening(&self) -> i32 {
+        self.inner.blitz_opening()
+    }
+
     pub fn enable_rush(&mut self) {
         self.inner.enable_rush();
     }

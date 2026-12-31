@@ -5,7 +5,7 @@ use super::*;
 mod tests;
 mod weapons;
 
-const RECIPES: [[ShardKind; 3]; 4] = {
+pub(super) const RECIPES: [[ShardKind; 3]; 4] = {
     use ShardKind::*;
     [
         [Arc, Frost, Echo],
@@ -17,7 +17,7 @@ const RECIPES: [[ShardKind; 3]; 4] = {
 
 #[derive(Default)]
 pub(super) struct FusionState {
-    focus: Option<usize>,
+    pub(super) focus: Option<usize>,
     attacks: weapons::Attacks,
 }
 

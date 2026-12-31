@@ -1,5 +1,12 @@
 # Prism Development Roadmap
 
+## December 2026 Boss Blitz
+
+- [Boss Blitz](PLAYERS_GUIDE.md#pick-a-run) reuses all six boss patterns. The opening pin equips a fusion. Live combat spends a shared clock and a successful dash can buy time. A relic chest offers a choice between a full repair with upgrades and three extra seconds.
+- The duel HUD shows all six encounters. Each has its own planet lighting, badge and accent. Records store the seed, core, opening choice, parries, relic trades and individual fight times on a separate local board. Blitz sends no ghost results.
+- Simulation tests cover all core and opening combinations, the last shot at zero, refunds, restart, score and a six-boss clear with each core using ordinary movement, dash, Burst, Kite and draft inputs. The scripted pilots must clear at both 1280×800 and 390×844. With a 20-second bank and five seconds per win they finished all eight runs on seeds 2026–2029 with 23.5 to 28.5 seconds left. Browser unit tests cover stored results, split comparisons and HUD reset.
+- For human playtests, compare relic trades, time left and missed seals on controller and touch. Check whether the transition from two to three seals needs a longer warning.
+
 ## December 2026 Kite wingmate
 
 - [Kite](PLAYERS_GUIDE.md#command-kite) follows the pilot in the transported globe frame. Switch between piercing fire, hull protection and gem collection in combat. Each Core Burst marks its role. A full set triggers all three bonuses and an eight-second Triad formation. Repeat casts preserve the other marks. Gems and parries advance a shared level within the run.

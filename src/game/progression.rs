@@ -148,14 +148,17 @@ impl Game {
         if !self.leveling_up {
             return;
         }
+        let traded = self.trade_blitz_relic();
         self.trade_weapon();
         self.leveling_up = false;
         self.relic_chest_active = false;
         self.level_choices = [None; 3];
         self.record_skip_pick();
-        let prism_heart = self.inventory.level(ShardKind::PrismHeart) as f32;
-        let heal = 6.0 * (1.0 + prism_heart * PRISM_HEART_HEAL_MULT_PER_LEVEL);
-        self.player.hp = (self.player.hp + heal).min(self.player.max_hp);
+        if !traded {
+            let prism_heart = self.inventory.level(ShardKind::PrismHeart) as f32;
+            let heal = 6.0 * (1.0 + prism_heart * PRISM_HEART_HEAL_MULT_PER_LEVEL);
+            self.player.hp = (self.player.hp + heal).min(self.player.max_hp);
+        }
         self.check_for_level_up();
     }
 
@@ -283,6 +286,7 @@ impl Game {
     }
 
     pub(super) fn compute_score(&self) -> u32 {
+        if self.is_blitz() { return self.blitz_score(); }
         let time_bonus = (self.time / 10.0) as u32;
         self.kills_total + self.rank * 5 + time_bonus + self.boss_kills * 500
             + self.rush_links() * RIFT_BONUS + self.rush_bonus()

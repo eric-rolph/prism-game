@@ -48,6 +48,7 @@ export interface RenderFxParams {
   damageFlash: number;
   lowHp: number;
   bossMood: number;
+  duel: number;
   core: number;
   elapsed: number;
 }
@@ -104,6 +105,7 @@ export class Renderer {
   private uGridRadius!: WebGLUniformLocation | null;
   private uGridTime!: WebGLUniformLocation | null;
   private uGridIntensity!: WebGLUniformLocation | null;
+  private uGridDuel!: WebGLUniformLocation | null;
   private uGridBossMood!: WebGLUniformLocation | null;
 
   private uCircleRes!: WebGLUniformLocation | null;
@@ -230,6 +232,7 @@ export class Renderer {
     this.uGridRadius = gl.getUniformLocation(this.gridProg, 'u_arena_radius');
     this.uGridTime = gl.getUniformLocation(this.gridProg, 'u_time');
     this.uGridIntensity = gl.getUniformLocation(this.gridProg, 'u_intensity');
+    this.uGridDuel = gl.getUniformLocation(this.gridProg, 'u_duel');
     this.uGridBossMood = gl.getUniformLocation(this.gridProg, 'u_boss_mood');
 
     // Texture unit 0 stays bound to the nebula atlas through both draw passes.
@@ -541,6 +544,7 @@ export class Renderer {
     gl.uniform1f(this.uGridTime, fx.elapsed);
     gl.uniform1f(this.uGridIntensity, fx.intensity);
     gl.uniform1f(this.uGridBossMood, fx.bossMood);
+    gl.uniform1f(this.uGridDuel, fx.duel);
     gl.bindVertexArray(this.fsVao);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
