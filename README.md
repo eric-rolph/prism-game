@@ -21,7 +21,7 @@ Prism is a browser action roguelite. Steer a crystal around a globe, refract you
 | Run | Length | What you do |
 | --- | --- | --- |
 | **Rift Rush** | 3 min | Steer through gates 1, 2 and 3 in order within eight seconds. A new route opens every 12 seconds. Three bosses |
-| **[Boss Blitz](https://prism.ericrolph.workers.dev/?mode=blitz)** | 6 duels | Start with a fusion and 30 seconds. Win a duel for 12 more seconds, parry for one or trade a relic for three |
+| **[Boss Blitz](https://prism.ericrolph.workers.dev/?mode=blitz)** | 6 duels | Start with a fusion and 20 seconds. Win a duel for five more seconds, parry for one or trade a relic for three |
 | **Classic** | 15 min | Survive six bosses, golden obelisks and ghost duels, then carry on into Endless if you like |
 | **Daily** | 15 min | Classic rules, with one shared starting seed per UTC day |
 

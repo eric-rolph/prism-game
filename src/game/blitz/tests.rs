@@ -30,11 +30,11 @@ fn opening_has_a_weapon_and_cannot_stack_modes() {
             assert_eq!(levels, g.inventory.levels);
             g.update(DT);
             assert_eq!(g.boss_kind_index(), 3);
-            assert_eq!(g.blitz_left(), 30.);
+            assert_eq!(g.blitz_left(), 20.);
             g.focus_fusion((weapon + 1) % 4);
             g.restart();
             assert_eq!(g.fusion_focus(), pin);
-            assert_eq!(g.blitz_left(), 30.);
+            assert_eq!(g.blitz_left(), 20.);
             assert_eq!(g.blitz_opening(), weapon);
         }
     }
@@ -46,19 +46,19 @@ fn refunds_are_capped_and_drafts_and_entrances_cost_nothing() {
     g.update(DT);
     g.blitz_tick(50.);
     g.blitz_parry();
-    assert_eq!(g.blitz_left(), 30.);
+    assert_eq!(g.blitz_left(), 20.);
     g.update_boss(BOSS_TELEGRAPH_TIME);
     g.blitz_tick(4.);
     for _ in 0..5 {
         g.blitz_parry();
     }
     assert_eq!(g.blitz_refunds(), 3);
-    assert_eq!(g.blitz_left(), 29.);
+    assert_eq!(g.blitz_left(), 19.);
     g.leveling_up = true;
     g.update(60.);
-    assert_eq!(g.blitz_left(), 29.);
+    assert_eq!(g.blitz_left(), 19.);
     g.leveling_up = false;
-    g.blitz_tick(29.);
+    g.blitz_tick(19.);
     g.update(DT);
     assert!(g.is_dead() && !g.is_victory() && g.hp() > 0.);
     assert_eq!(g.blitz_left(), 0.);
@@ -80,7 +80,7 @@ fn death_animation_after_a_buzzer_beater_and_final_victory() {
         g.update_boss(BOSS_DEATH_TIME + DT);
         assert_eq!(g.blitz_split(i as u8), left);
         if i < 5 {
-            assert_eq!(g.blitz_left(), 12.);
+            assert_eq!(g.blitz_left(), 5.);
             assert!(g.is_leveling_up());
             while g.is_leveling_up() {
                 g.select_shard(0);
@@ -104,18 +104,18 @@ fn only_skipping_a_blitz_relic_buys_time_instead_of_healing() {
     assert_eq!(g.blitz_trades(), 0);
     g.skip_level_up();
     g.skip_level_up();
-    assert_eq!(g.blitz_left(), 33.);
+    assert_eq!(g.blitz_left(), 23.);
     assert_eq!(g.blitz_trades(), 1);
     assert_eq!(g.hp(), 20.);
     g.leveling_up = true;
     g.skip_level_up();
-    assert_eq!(g.blitz_left(), 33.);
+    assert_eq!(g.blitz_left(), 23.);
     assert_eq!(g.hp(), 26.);
     g.pending_relic_chests = 1;
     g.check_for_level_up();
     g.select_shard(0);
     assert_eq!(g.hp(), g.player.max_hp);
-    assert_eq!(g.blitz_left(), 33.);
+    assert_eq!(g.blitz_left(), 23.);
 }
 
 #[test]
@@ -136,9 +136,15 @@ fn every_core_can_clear_six_duels_with_normal_inputs() {
                 }
                 let dir = g.boss_camera_pos() - g.camera();
                 let d = dir.length();
-                let dash = g.boss_trial_phase() == 1 && g.boss_trial_left() < 0.09;
+                let slash = core == 1
+                    && g.burst_active() > 0.
+                    && !g.boss_core_locked()
+                    && g.dash_cooldown_pct() == 0.;
+                let dash = slash || (g.boss_trial_phase() == 1 && g.boss_trial_left() < 0.09);
                 let forward = dir.normalize_or_zero();
-                let steer = if dash {
+                let steer = if slash {
+                    forward
+                } else if dash {
                     forward.perp()
                 } else if d > 165. {
                     forward
@@ -168,7 +174,7 @@ fn every_core_can_clear_six_duels_with_normal_inputs() {
             );
             if g.is_victory() {
                 let combat: f32 = (0..6).map(|i| g.blitz_split(i)).sum();
-                assert!((combat + g.blitz_left() - (90. + g.blitz_refunds() as f32)).abs() < 0.02);
+                assert!((combat + g.blitz_left() - (45. + g.blitz_refunds() as f32)).abs() < 0.02);
                 assert!(g.score() >= 60000);
             }
             assert!(g.is_dead());

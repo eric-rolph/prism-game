@@ -4,8 +4,8 @@ use super::*;
 #[cfg(test)]
 mod tests;
 
-const HEALTH: [f32; 6] = [4200., 6700., 9800., 15600., 24400., 38000.];
-const REWARD: f32 = 12.0;
+const HEALTH: [f32; 6] = [3200., 6700., 9800., 15600., 24400., 38000.];
+const REWARD: f32 = 5.0;
 const PARRY_LIMIT: u8 = 3;
 
 pub(super) struct Blitz {
@@ -37,7 +37,7 @@ impl Game {
         }
         self.rebuild_halos();
         self.blitz = Some(Blitz {
-            bank: 30.0,
+            bank: 20.0,
             elapsed: 0.0,
             splits: [0.0; 6],
             parries: 0,

@@ -32,11 +32,11 @@ Rush gives you 15 chances to link a route. Sentinel, Hydra, and Void Prism arriv
 
 The star restores your dash. You have 2.5 seconds from gate 2 to touch the star and reach gate 3, or less if the route is about to close. A draft freezes both clocks. If the gold timer runs out first, you can still get the regular finish. A regular finish or a missed route ends your gold chain. Check the gold diamonds under the clock or your best chain in the run report.
 
-**[Boss Blitz](https://prism.ericrolph.workers.dev/?mode=blitz)** sends you straight into [six duels](#the-six-bosses). Pick a fusion to equip it immediately or let your core choose. Only live combat spends the 30-second clock. Take your time on upgrades.
+**[Boss Blitz](https://prism.ericrolph.workers.dev/?mode=blitz)** sends you straight into [six duels](#the-six-bosses). Pick a fusion to equip it immediately or let your core choose. Only live combat spends the 20-second clock. Take your time on upgrades.
 
 - The first two bosses have one seal each, the next two have two and the final pair have three. Each new seal resets dash. Get inside a mint ring to break the seal safely, or dash just as the timer hits zero to parry it. Fire Burst while the boss is stunned.
 - The first three parries per fight each add a second. You can also parry pink shots. Each dash pays once.
-- Each of the first five wins adds 12 seconds and repairs up to half your maximum hull. Take the relic for an upgrade and a full repair, or trade it for three seconds. A trade gives up the relic's reroll and banish too.
+- Each of the first five wins adds five seconds and repairs up to half your maximum hull. Take the relic for an upgrade and a full repair, or trade it for three seconds. A trade gives up the relic's reroll and banish too.
 - Each win scores 10,000 points. Defeat the Void Prism to finish and score another 100 points per second left. If you fall or run out of time, damage to the current boss is worth up to 9,000 points. Check the fight times in your report to see where you gained or lost time against your previous best.
 
 **Classic** is the 15-minute run with six bosses, golden obelisks, ghost duels, and optional Endless play.

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {validBlitz, blitzResult, createBlitzHud, splitTable} from '../web/src/blitz.ts';
 
 function harness() {
-  const state = {left:30, kills:0, hp:88, time:0, elapsed:0, parries:0, trades:0};
+  const state = {left:20, kills:0, hp:88, time:0, elapsed:0, parries:0, trades:0};
   const g = {timer:()=>state.time, blitz_elapsed:()=>state.elapsed, blitz_left:()=>state.left, hp:()=>state.hp,
     is_victory:()=>state.kills===6, boss_kills_count:()=>state.kills,
     blitz_refunds:()=>state.parries, blitz_trades:()=>state.trades, blitz_split:i=>[8.25,10,11,15,18,19][i]};
@@ -48,7 +48,7 @@ test('clock, duel markers and time rewards stay in sync through restart', () => 
   globalThis.document={getElementById:id=>({'blitz-note':note,'blitz-track':track,'blitz-pace':pace,hud})[id]};
   const ui=createBlitzHud();
   ui.reset(true,{splits:[8.75,6]});
-  assert.equal(ui.update(g),'30.0');
+  assert.equal(ui.update(g),'20.0');
   assert.equal(track.children[0].classList.current,true);
   assert.match(pace.textContent,/relays/);
   state.elapsed=7.9;
@@ -59,7 +59,7 @@ test('clock, duel markers and time rewards stay in sync through restart', () => 
   ui.update(g);
   assert.equal(track.children[0].classList.cleared,true);
   assert.equal(track.children[1].classList.current,true);
-  assert.match(note.textContent,/8.25s .*· \+12s/);
+  assert.match(note.textContent,/8.25s .*· \+5s/);
   assert.match(note.textContent,/-0.50s/);
   assert.equal(pace.classList.behind,true);
   state.time=16; state.parries=1; state.left=.01;

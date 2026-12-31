@@ -956,7 +956,7 @@ async function main(): Promise<void> {
       wingHelp(game, input.usingTouch(), input.hasGamepad()) +
       (game.is_blitz() ? '' : `<div style="color:#ffaf9b;margin-bottom:8px">Pressure ${Math.floor(game.pressure()*100)}% · Move out of the red lanes or dash when the dotted lines meet.</div>`) +
       (swarm.active ? `<div style="color:#ffc399;margin-bottom:8px">Swarm · ${swarm.active.toLocaleString()} active · ${game.swarm_kills().toLocaleString()} destroyed</div>` : '') +
-      (game.is_blitz() ? `<p>This fight · ${game.blitz_elapsed().toFixed(2)}s. Each win adds 12s. Trade a relic for 3s or take the upgrade for full hull. Dash through a seal at impact for +1s. Up to three parries per fight add time.</p>${splitTable(blitzResult(game))}` : '') +
+      (game.is_blitz() ? `<p>This fight · ${game.blitz_elapsed().toFixed(2)}s. Each win adds 5s. Trade a relic for 3s or take the upgrade for full hull. Dash through a seal at impact for +1s. Up to three parries per fight add time.</p>${splitTable(blitzResult(game))}` : '') +
       (game.is_rush() ? `<div class="gold-stats">★ ${game.rush_gold_links()} gold · +${game.rush_bonus()} pts · Best chain ${game.rush_peak_chain()}<br>After gate 2, go straight to 3 for up to 8 hull or take ★ → 3 in 2.5s for a sweeping laser.</div>` : '') +
       treasureSummary(game, true) + fusionSummary(game, true) + shardBars + synLine + evoLine + aimLine +
       `<div class="pause-perks">${OPTICAL_PERKS.map((perk, i) =>

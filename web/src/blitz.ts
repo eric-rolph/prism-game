@@ -33,8 +33,8 @@ export function validBlitz(data: unknown, kills: number): data is BlitzResult {
   if (!data || typeof data !== 'object') return false;
   const b = data as BlitzResult;
   return Array.isArray(b.splits) && b.splits.length <= DUELS.length && b.splits.length === kills &&
-    b.splits.every(n => Number.isFinite(n) && n >= 0 && n <= 123) &&
-    Number.isFinite(b.left) && b.left >= 0 && b.left <= 123 &&
+    b.splits.every(n => Number.isFinite(n) && n >= 0 && n <= 78) &&
+    Number.isFinite(b.left) && b.left >= 0 && b.left <= 78 &&
     Number.isInteger(b.trades) && b.trades >= 0 && b.trades <= Math.min(5, kills) &&
     Number.isInteger(b.refunds) && b.refunds >= 0 && b.refunds <= 18 && typeof b.timeout === 'boolean';
 }
@@ -88,7 +88,7 @@ export function createBlitzHud() {
           const time = game.blitz_split(done - 1);
           const target = targets[done - 1];
           const delta = target === undefined ? '' : ` (${time > target ? '+' : ''}${(time - target).toFixed(2)}s)`;
-          message = `${DUELS[done-1]![0]} · ${time.toFixed(2)}s${delta} · +12s`;
+          message = `${DUELS[done-1]![0]} · ${time.toFixed(2)}s${delta} · +5s`;
         }
         if (!done) message = 'Break seals · Dash at impact for +1s';
       }
