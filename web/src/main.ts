@@ -826,7 +826,7 @@ async function main(): Promise<void> {
     else game.focus_fusion(openingFusion.selected);
     if (mode === 'rush') { game.enable_rush(); rifts.reset(); }
     if (mode === 'blitz') game.enable_blitz();
-    blitzHud.reset(game.is_blitz());
+    blitzHud.reset(game.is_blitz(), game.is_blitz() ? readStoredRuns('blitz')[0]?.blitz : undefined);
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     hudEl.classList.toggle('rush', game.is_rush());
     bossHudEl.classList.remove('shown');

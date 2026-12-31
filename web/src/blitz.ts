@@ -10,6 +10,15 @@ const DUELS = [
   ['Void Prism', '#ff776b', 'M10 2 19 17H1ZM1 17l9-5 9 5M10 2v10'],
 ] as const;
 
+const TACTICS = [
+  'Shoot the relays to stop the beams',
+  'Break through the rotating shields',
+  'Shoot the mirror before it fires',
+  'Circle wide to dodge the volleys',
+  'Shoot the moons to stop the freeze',
+  'Dash through the shockwaves',
+];
+
 export type BlitzResult = { splits: number[]; left: number; refunds: number; trades: number; timeout: boolean };
 
 export function blitzResult(game: Game): BlitzResult {
@@ -48,12 +57,16 @@ export function splitTable(b: BlitzResult, previous?: BlitzResult) {
 
 export function createBlitzHud() {
   const track = document.getElementById('blitz-track')!;
+  const pace = document.getElementById('blitz-pace')!;
   const note = document.getElementById('blitz-note')!;
   const hud = document.getElementById('hud')!;
   track.innerHTML = DUELS.map((_, i) => badge(i)).join('');
+  let targets: number[] = [];
   let current = -1, refunds = 0, trades = 0, until = 0;
   return {
-    reset(enabled: boolean) {
+    reset(enabled: boolean, previous?: BlitzResult) {
+      targets = previous?.splits ?? [];
+      pace.textContent = '';
       current = -1;
       refunds = trades = until = 0;
       hud.classList.toggle('blitz', enabled);
@@ -71,9 +84,21 @@ export function createBlitzHud() {
           node.classList.toggle('current', i === done);
         });
         hud.style.setProperty('--duel', DUELS[Math.min(done,5)]![1]);
-        if (done && done < 6) message = `${DUELS[done-1]![0]} · ${game.blitz_split(done-1).toFixed(2)}s · +12s`;
+        if (done && done < 6) {
+          const time = game.blitz_split(done - 1);
+          const target = targets[done - 1];
+          const delta = target === undefined ? '' : ` (${time > target ? '+' : ''}${(time - target).toFixed(2)}s)`;
+          message = `${DUELS[done-1]![0]} · ${time.toFixed(2)}s${delta} · +12s`;
+        }
         if (!done) message = 'Break seals · Dash at impact for +1s';
       }
+      const target = targets[done];
+      const elapsed = game.blitz_elapsed();
+      const line = target !== undefined && elapsed > 0
+        ? `${elapsed.toFixed(1)}s  /  Best run ${target.toFixed(2)}s`
+        : TACTICS[done] ?? '';
+      if (pace.textContent !== line) pace.textContent = line;
+      pace.classList.toggle('behind', target !== undefined && elapsed > target);
       if (refunds !== game.blitz_refunds()) {
         refunds = game.blitz_refunds();
         if (!message) message = 'Parry · +1s';

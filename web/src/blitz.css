@@ -20,6 +20,12 @@
 #hud.blitz #boss-hud { top: 97px; }
 #hud.blitz #boss-fill { background: linear-gradient(90deg, var(--duel), white); }
 #hud.blitz-low #timer { color: #ff807b; text-shadow: 0 0 12px #ff366693; }
+#blitz-pace { display: none; }
+#hud.blitz #blitz-pace {
+  display: block; color: #dbf4ff; font-size: 12px; font-variant-numeric: tabular-nums;
+  margin-top: 4px; text-shadow: 0 1px 4px #020518, 0 0 7px #020518;
+}
+#hud.blitz #blitz-pace.behind { color: #ffb590; }
 #blitz-note {
   position: absolute; bottom: 9%; left: 50%; transform: translateX(-50%);
   white-space: nowrap; font-weight: 700; color: #a4ffdb; font-size: 13px;
@@ -36,6 +42,7 @@
 .blitz-splits small { color: #b1c1dd; }
 @media (max-width: 800px), (max-height: 550px) {
   #hud.blitz #boss-hud { top: 72px; width: min(38vw,270px); }
+  #hud.blitz #blitz-pace { font-size: 10px; }
   #hud.blitz #boss-name { font-size: 9px; letter-spacing: 0; }
   #hud.blitz #blitz-track { gap: 3px; }
   #blitz-track svg { width: 12px; height: 12px; }

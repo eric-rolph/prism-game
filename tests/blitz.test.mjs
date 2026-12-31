@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {validBlitz, blitzResult, createBlitzHud, splitTable} from '../web/src/blitz.ts';
 
 function harness() {
-  const state = {left:30, kills:0, hp:88, time:0, parries:0, trades:0};
-  const g = {timer:()=>state.time, blitz_left:()=>state.left, hp:()=>state.hp,
+  const state = {left:30, kills:0, hp:88, time:0, elapsed:0, parries:0, trades:0};
+  const g = {timer:()=>state.time, blitz_elapsed:()=>state.elapsed, blitz_left:()=>state.left, hp:()=>state.hp,
     is_victory:()=>state.kills===6, boss_kills_count:()=>state.kills,
     blitz_refunds:()=>state.parries, blitz_trades:()=>state.trades, blitz_split:i=>[8.25,10,11,15,18,19][i]};
   return {g,state};
@@ -44,17 +44,24 @@ test('clock, duel markers and time rewards stay in sync through restart', () => 
   const node=()=>({style:{setProperty(){}},classList:{
     toggle(key,on){this[key]=on},remove(key){this[key]=false}}});
   const track={children:Array.from({length:6},node)};
-  const note={},hud=node();
-  globalThis.document={getElementById:id=>({'blitz-note':note,'blitz-track':track,hud})[id]};
+  const note={},hud=node(),pace=node();
+  globalThis.document={getElementById:id=>({'blitz-note':note,'blitz-track':track,'blitz-pace':pace,hud})[id]};
   const ui=createBlitzHud();
-  ui.reset(true);
+  ui.reset(true,{splits:[8.75,6]});
   assert.equal(ui.update(g),'30.0');
   assert.equal(track.children[0].classList.current,true);
+  assert.match(pace.textContent,/relays/);
+  state.elapsed=7.9;
+  ui.update(g);
+  assert.match(pace.textContent,/7.9s.*8.75s/);
+  assert.equal(pace.classList.behind,false);
   state.kills=1; state.time=14;
   ui.update(g);
   assert.equal(track.children[0].classList.cleared,true);
   assert.equal(track.children[1].classList.current,true);
-  assert.match(note.textContent,/8.25s · \+12s/);
+  assert.match(note.textContent,/8.25s .*· \+12s/);
+  assert.match(note.textContent,/-0.50s/);
+  assert.equal(pace.classList.behind,true);
   state.time=16; state.parries=1; state.left=.01;
   assert.equal(ui.update(g),'0.1');
   assert.equal(hud.classList['blitz-low'],true);
