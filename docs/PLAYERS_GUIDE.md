@@ -21,11 +21,20 @@ Everything beyond the basics. For the controls and a quick start, see the [READM
 
 Rush gives you 15 chances to link a route. Sentinel, Hydra, and Void Prism arrive at 0:30, 1:30, and 2:30. Each retreats after 30 seconds. Defeat a boss within its window for a relic chest. Each link and boss defeat is worth 500 points. Surviving to 3:00 adds another 500.
 
+**Choose a finish after gate 2.** Every finish gives you the shockwave and 500 points.
+
+| Path | Reward |
+| --- | --- |
+| Straight to 3 | Repair up to 8 hull. |
+| Star, then 3 | Get Helios for six seconds. Move through the swarm to sweep the rotating laser across enemies. Each gold finish also adds 250 extra points, increasing by 50 per consecutive gold finish up to 500. |
+
+The star restores your dash. You have 2.5 seconds from gate 2 to touch the star and reach gate 3, or less if the route is about to close. A draft freezes both clocks. If the gold timer runs out first, you can still get the regular finish. A regular finish or a missed route ends your gold chain. Check the gold diamonds under the clock or your best chain in the run report.
+
 **Classic** is the 15-minute run with six bosses, golden obelisks, ghost duels, and optional Endless play.
 
 **Daily** uses the same rules as Classic with one shared starting seed per UTC day.
 
-**Records** keeps five local scores for Rush and five for Classic and Daily together. Retry a saved seed with the original core. Previous daily seeds open in Classic. Rush uses the ghost roster for opponents and keeps its scores and duel results local.
+**Records** keeps five local scores for Rush and five for Classic and Daily together. Retry a saved seed with the original core and starting fusion pin. Older records start without a pin. Previous daily seeds open in Classic. Rush uses the ghost roster for opponents and keeps its scores and duel results local.
 
 ## Choose a core
 
@@ -51,7 +60,7 @@ Choose two **different** shards from a row to fire a second weapon automatically
 
 Try **Thunderhead + Razor Orbit**. Each blade fires lightning on a dash, then deals double damage to slowed enemies. **Sunfall + Eventide** makes every collapsing well erupt into a ring of suns.
 
-**Pin a recipe.** Click or tap a recipe during a draft to pin it. Press `F` on the keyboard or `X` on a controller to cycle pins. The next draft or reroll reserves a regular shard offer for that recipe while an eligible part remains. Your current hand stays put. Click the pin again to clear it.
+**Pin a recipe.** Click or tap a fusion on the launch screen to steer the first draft, or pin a recipe during a draft to steer future offers. Press `F` on the keyboard or `X` on a controller to cycle pins. The next draft or reroll reserves a regular shard offer for that recipe while an eligible part remains. Your current hand stays put. Click the pin again to clear it.
 
 **Shape the draft.** `R` rerolls, `X` skips, and **BANISH** on a card removes it for good.
 

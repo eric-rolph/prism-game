@@ -2,7 +2,7 @@
 // ↔ Input (KB/Mouse/Touch/Twin-Stick Gamepad) ↔ Multi-Section Adaptive Music & Harmonic SFX.
 
 import { coreIcon, Mode, MODES, setupDialogs, starfield, syncLobbySettings } from './lobby.js';
-import { createConvergence, createFusions, fusionReward, fusionSummary } from './fusions.js';
+import { createConvergence, createFusions, createOpeningFusion, fusionReward, fusionSummary } from './fusions.js';
 import { ANOMALIES, FAMILIES, describeTreasure, treasureCard, treasureNames, treasureSummary } from './treasures.js';
 import { drawCrossfire } from './crossfire.js';
 import { drawBossChallenge, FINALE_NAMES } from './bossChallenge.js';
@@ -143,6 +143,8 @@ interface StoredRunSummary {
   seed?: number;
   daily?: boolean;
   links?: number;
+  goldLinks?: number;
+  openingFusion?: number;
   core?: number;
   deathCause?: string;
   score: number;
@@ -227,6 +229,8 @@ const isStoredRunSummary = (v: unknown): v is StoredRunSummary => {
     (r.seed === undefined || (typeof r.seed === 'number' && Number.isInteger(r.seed))) &&
     (r.core === undefined || (Number.isInteger(r.core) && r.core >= 0 && r.core < PRISM_CORES.length)) &&
     (r.links === undefined || (Number.isInteger(r.links) && r.links >= 0 && r.links <= 15)) &&
+    (r.openingFusion === undefined || (Number.isInteger(r.openingFusion) && r.openingFusion >= 0 && r.openingFusion < 4)) &&
+    (r.goldLinks === undefined || (Number.isInteger(r.goldLinks) && r.goldLinks >= 0 && r.goldLinks <= (r.links ?? 0))) &&
     typeof r.score === 'number' &&
     typeof r.timeSeconds === 'number' &&
     typeof r.rank === 'number' &&
@@ -608,7 +612,7 @@ async function main(): Promise<void> {
       runs.forEach((r, i) => {
         const row = document.createElement('div');
         row.className = 'record-line';
-        const info = rush ? `${r.links ?? 0} links` : r.daily ? 'Daily' : 'Classic';
+        const info = rush ? `${r.links ?? 0} links${r.goldLinks ? ` · ★ ${r.goldLinks}` : ''}` : r.daily ? 'Daily' : 'Classic';
         row.textContent = `${i + 1}.  ${formatTime(r.timeSeconds)}  ·  ${info}  ·  Rank ${r.peakRank}`;
         if (r.loadout && typeof r.loadout.rule === 'string') {
           row.append(document.createTextNode(' · ' + r.loadout.rule));
@@ -625,6 +629,7 @@ async function main(): Promise<void> {
             if (r.core !== undefined) selectCore(r.core);
             // Previous daily seeds are practice runs, independent of today's Daily.
             selectMode(rush ? 'rush' : 'classic');
+            openingFusion.choose(r.openingFusion ?? -1);
             startNewRun(r.seed!);
           };
           row.append(retry);
@@ -747,6 +752,7 @@ async function main(): Promise<void> {
   let lastDuelsWon = 0;
   let lastGhostAlertId = -1;
 
+  const openingFusion = createOpeningFusion(() => { ensureAudio(); audio.playUiSelect(); });
   const fusions = createFusions(() => game, SHARDS, () => audio.playUiSelect());
   const convergence = createConvergence(pair => audio.playConvergence(pair));
   const resetHudCache = (): void => {
@@ -782,6 +788,7 @@ async function main(): Promise<void> {
     game = new Game(viewW, viewH, currentSeed);
     game.set_prism_core(selectedCore);
     if (practice) game.start_gauntlet_practice(entryPoint === 'star-eater');
+    else game.focus_fusion(openingFusion.selected);
     if (mode === 'rush') { game.enable_rush(); rifts.reset(); }
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     hudEl.classList.toggle('rush', game.is_rush());
@@ -910,6 +917,7 @@ async function main(): Promise<void> {
       `</div>` +
       `<div style="color:#ffaf9b;margin-bottom:8px">Pressure ${Math.floor(game.pressure()*100)}% · Move out of the red lanes or dash when the dotted lines meet.</div>` +
       (swarm.active ? `<div style="color:#ffc399;margin-bottom:8px">Swarm · ${swarm.active.toLocaleString()} active · ${game.swarm_kills().toLocaleString()} destroyed</div>` : '') +
+      (game.is_rush() ? `<div class="gold-stats">★ ${game.rush_gold_links()} gold · +${game.rush_bonus()} pts · Best chain ${game.rush_peak_chain()}<br>After gate 2, go straight to 3 for up to 8 hull or take ★ → 3 in 2.5s for a sweeping laser.</div>` : '') +
       treasureSummary(game, true) + fusionSummary(game, true) + shardBars + synLine + evoLine + aimLine +
       `<div class="pause-perks">${OPTICAL_PERKS.map((perk, i) =>
         `<span style="color:${game.optical_stacks() >= [3, 7, 12, 20][i]! ? perk.color : '#8396b8'}">${[3, 7, 12, 20][i]} · ${escapeHtml(perk.name)}</span>`,
@@ -1281,6 +1289,8 @@ async function main(): Promise<void> {
       seed: game.seed(),
       daily: mode === 'daily',
       links: game.is_rush() ? game.rush_links() : undefined,
+      openingFusion: openingFusion.selected >= 0 ? openingFusion.selected : undefined,
+      goldLinks: game.is_rush() ? game.rush_gold_links() : undefined,
       core: game.prism_core(),
       deathCause,
       score: game.score(),
@@ -1341,7 +1351,7 @@ async function main(): Promise<void> {
         `<div class="recap-section-title">OPTICAL BUILD SPECTRUM</div>` +
         treasureSummary(game) + fusionSummary(game) + spectrumBarsHtml + synRibbon + evoRibbon +
         (game.is_rush()
-          ? `<div class="recap-section-title" style="margin-top:14px">RIFT ROUTES · ${game.rush_links()} / 15 LINKED</div>` + rifts.recap()
+          ? `<div class="recap-section-title" style="margin-top:14px">RIFT ROUTES · ${game.rush_links()} / 15 LINKED</div>` + rifts.recap(game)
           : `<div class="recap-section-title" style="margin-top:14px">RANK OVER TIME · ${timeStr}</div>` + buildRankSparklineSvg(game, t / 60)) +
       `</div>`;
 
@@ -1413,7 +1423,7 @@ async function main(): Promise<void> {
       `Build · ${[summary.loadout!.rule,...summary.loadout!.branches,...summary.loadout!.artifacts].join(' / ')}\n` +
       `Peak foes: ${game.max_enemies_observed()} | Peak sprites: ${renderer.peakSprites}\n` +
       (swarm.peak ? `Peak swarm: ${swarm.peak} | Swarm destroyed: ${game.swarm_kills()}\n` : '') +
-      `Avg DPS: ${Math.round(avgDps)} | Bosses: ${bossKills} | ${rush ? `Links: ${game.rush_links()}` : `Obelisks: ${obelisksCap}`} | Ghost Duels: ${duelsWon} (${opticalStacks} Optical Stacks)\n` +
+      `Avg DPS: ${Math.round(avgDps)} | Bosses: ${bossKills} | ${rush ? `Links: ${game.rush_links()} | Gold: ${game.rush_gold_links()} (+${game.rush_bonus()}, best chain ${game.rush_peak_chain()})` : `Obelisks: ${obelisksCap}`} | Ghost Duels: ${duelsWon} (${opticalStacks} Optical Stacks)\n` +
       `Aim Tier: ${game.aim_tier()} (${aimAcc}% acc, Peak ×${game.peak_aim_combo()}) | Shards: ${shardText || 'none'}`;
   };
 
@@ -1466,6 +1476,10 @@ async function main(): Promise<void> {
       return;
     }
     if (!isStarted) {
+      if (e.key === 'f' || e.key === 'F') {
+        if (!e.repeat) openingFusion.cycle();
+        return;
+      }
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         const idx = (selectedCore + (e.key === 'ArrowLeft' ? 3 : 1)) % 4;
         (coreGridEl.children[idx] as HTMLButtonElement).click();
@@ -1536,7 +1550,7 @@ async function main(): Promise<void> {
     const padNow = input.hasGamepad();
     if (padNow !== lastGamepadShown) {
       titleKeys.innerHTML = padNow
-        ? '<span><kbd>D-pad</kbd> Core</span><span><kbd>Y</kbd> Mode</span><span><kbd>A</kbd> Start</span>'
+        ? '<span><kbd>D-pad</kbd> Core</span><span><kbd>Y</kbd> Mode</span><span><kbd>X</kbd> Pin</span><span><kbd>A</kbd> Start</span>'
         : keyboardHints;
       lastGamepadShown = padNow;
     }
@@ -1554,7 +1568,8 @@ async function main(): Promise<void> {
           (coreGridEl.children[(selectedCore + (action === 'next' ? 1 : 3)) % 4] as HTMLButtonElement).click();
         } else if (action === 'reroll') {
           modeButtons[(modeButtons.findIndex(b => b.dataset.mode === mode) + 1) % 3]!.click();
-        } else if (action === 'confirm') launch();
+        } else if (action === 'focus') openingFusion.cycle();
+        else if (action === 'confirm') launch();
       }
       audio.updateMusicState({
         isTitle: true,

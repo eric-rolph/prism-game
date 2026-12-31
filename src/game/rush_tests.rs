@@ -198,3 +198,162 @@ fn dying_on_the_last_frame_is_not_a_rush_win() {
     assert!(!g.is_victory());
     assert_eq!(g.score(), g.compute_score());
 }
+
+fn charge_star(g: &mut Game) {
+    arrive(g, 0);
+    arrive(g, 1);
+    assert!((g.rift_gold_left() - GOLD_WINDOW).abs() < 0.001);
+    let delta = g.rift_screen_pos(3) - g.screen_size * 0.5;
+    let start = g.player.pos;
+    // Overshoot the star, as a dash can. Neither endpoint is in the circle.
+    g.move_player_frame(unproject_globe_offset(delta) + delta.normalize() * 50.0);
+    g.player.dash_cooldown = 1.0;
+    g.update_rifts(start);
+    assert!(g.rift_charged());
+    assert_eq!(g.rift_step(), 2);
+    assert_eq!(g.dash_cooldown_pct(), 0.0);
+    assert_ne!(g.audio_event_bits() & AUDIO_RIFT_STAR, 0);
+}
+
+#[test]
+fn gold_requires_an_ordered_detour_and_pays_once() {
+    let mut g = rush();
+    open_route(&mut g);
+    g.player.hp = 49.0;
+    g.player.pos = g.rush.as_ref().unwrap().star.unwrap();
+    g.update(DT);
+    assert!(!g.rift_charged());
+    charge_star(&mut g);
+    assert_eq!(g.rush_bonus(), 0);
+    assert_eq!(g.rush_links(), 0);
+    arrive(&mut g, 2);
+    assert_eq!(g.rush_gold_links(), 1);
+    assert_eq!(g.rush_links(), 1);
+    assert_eq!(g.rush_bonus(), 250);
+    assert_eq!(g.score(), 750 + g.kills_total());
+    assert_eq!(g.player.hp, 49.0);
+    assert_ne!(g.audio_event_bits() & AUDIO_RIFT_GOLD, 0);
+    assert!(!g.rift_charged());
+    assert_eq!(g.rift_gold_left(), 0.0);
+    assert_eq!(g.rift_gold_bonus(), 300);
+    g.update(DT);
+    assert_eq!(g.rush_bonus(), 250);
+    assert_eq!(g.audio_event_bits() & AUDIO_RIFT_GOLD, 0);
+    g.restart();
+    assert_eq!(g.rush_gold_links(), 0);
+    assert_eq!(g.rush_bonus(), 0);
+    assert_eq!(g.rush_peak_chain(), 0);
+    assert_eq!(g.helios_left(), 0.0);
+}
+
+#[test]
+fn gold_window_freezes_in_draft_and_late_finish_repairs_instead() {
+    let mut g = rush();
+    open_route(&mut g);
+    charge_star(&mut g);
+    let remaining = g.rift_gold_left();
+    g.xp = g.xp_needed();
+    g.check_for_level_up();
+    g.update(4.0);
+    assert_eq!(g.rift_gold_left(), remaining);
+    g.select_shard(0);
+    g.time += GOLD_WINDOW;
+    g.player.hp = g.player.max_hp - 3.0;
+    arrive(&mut g, 2);
+    assert_eq!(g.player.hp, g.player.max_hp);
+    assert_eq!(g.rush_links(), 1);
+    assert_eq!(g.rush_bonus(), 0);
+    assert_eq!(g.helios_left(), 0.0);
+}
+
+#[test]
+fn gold_chain_caps_and_breaks_on_repair_or_timeout() {
+    let mut g = rush();
+    let mut bonus = 0;
+    // Advance just the objective clock to isolate scoring from rank-up drafts.
+    for wave in 0..11 {
+        g.wave = wave;
+        g.wave_timer = RIFT_DELAY;
+        g.time = wave as f32 * RUSH_WAVE + g.wave_timer;
+        g.update_rifts(g.player.pos);
+        if wave == 9 {
+            g.wave_timer += RIFT_WINDOW;
+            g.update_rifts(g.player.pos);
+            continue;
+        }
+        let direct = wave == 7;
+        g.player.hp = 50.0;
+        for index in [0, 1, 3, 2] {
+            if direct && index == 3 {
+                continue;
+            }
+            let delta = g.rift_screen_pos(index) - g.screen_size * 0.5;
+            g.move_player_frame(unproject_globe_offset(delta));
+            g.update_rifts(g.player.pos);
+        }
+        if direct {
+            assert_eq!(g.player.hp, 58.0);
+        } else {
+            bonus += if wave < 7 { 250 + 50 * wave.min(5) } else { 250 };
+        }
+        assert_eq!(g.rush_bonus(), bonus);
+    }
+    assert_eq!(g.rush_peak_chain(), 7);
+    assert_eq!(g.rush_gold_links(), 9);
+    assert_eq!(g.rush_links(), 10);
+}
+
+#[test]
+fn helios_hits_both_populations_then_stops() {
+    let mut g = rush();
+    g.set_swarm_active(true);
+    open_route(&mut g);
+    charge_star(&mut g);
+    arrive(&mut g, 2);
+    assert!((g.helios_left() - HELIOS_DURATION).abs() < 0.001);
+    let pos = g.player_frame.endpoint(Vec2::X * 145.0);
+    g.spawn_enemy_near_pos(EnemyKind::Brute, pos);
+    let enemy = g.enemies.last_mut().unwrap();
+    enemy.pos = pos;
+    enemy.hp = 1000.0;
+    g.mark_spatial_dirty();
+    g.update_helios(DT);
+    g.build_draw_buffers();
+    let arms = |g: &Game| g.beams().iter().filter(|b| b.glow == -1.0 && b.thickness == 42.0).count();
+    assert_eq!(arms(&g), 2);
+    let hp = g.enemies.last().unwrap().hp;
+    assert!(hp < 1000.0);
+    assert!(g.swarm_attacks().iter().any(|a| a[4] == 21.0 && a[5] > 0.0));
+    g.time += HELIOS_DURATION;
+    g.update_helios(DT);
+    assert_eq!(g.enemies.last().unwrap().hp, hp);
+    g.build_draw_buffers();
+    assert_eq!(arms(&g), 0);
+}
+
+#[test]
+fn gold_path_is_reachable_by_steering_on_phone_and_desktop() {
+    for (w, h) in [(320.0, 568.0), (844.0, 390.0), (1920.0, 1080.0)] {
+        for core in 0..4 {
+            let mut g = Game::new(w, h, 2026 + core as u32);
+            g.set_prism_core(core);
+            g.enable_rush();
+            open_route(&mut g);
+            for _ in 0..480 {
+                if g.is_leveling_up() {
+                    g.select_shard(0);
+                }
+                let step = g.rift_step();
+                if step < 0 {
+                    break;
+                }
+                let target = if step == 2 && !g.rift_charged() { 3 } else { step as u8 };
+                let delta = g.rift_screen_pos(target) - g.screen_size * 0.5;
+                let steer = delta.normalize_or_zero();
+                g.set_input(steer.x, steer.y);
+                g.update(DT);
+            }
+            assert_eq!(g.rush_gold_links(), 1, "viewport={w}x{h}, core={core}");
+        }
+    }
+}

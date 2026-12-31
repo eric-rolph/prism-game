@@ -156,6 +156,9 @@
 .routes i:nth-child(5n + 6) { margin-left: 5px; }
 .routes i.active { box-shadow: 0 0 0 1px #89ffe2; }
 .routes i.linked { background: #78ffdf; box-shadow: 0 0 6px #57ffb58c; }
+.routes i.gold { background: #ffe7a1; box-shadow: 0 0 0 1px #ffb339, 0 0 8px #ff942d; }
+.gold-stats, #rift-guide.gold { color: #ffdc8e; }
+.gold-stats { margin-bottom: 10px; line-height: 1.6; }
 .routes i.missed { background: #f0728b; }
 .routes.summary { gap: clamp(5px, .7vw, 10px); margin: 14px 5px; }
 .routes.summary i { width: 10px; height: 10px; }

@@ -123,6 +123,42 @@ export function fusionReward(game: Game, slot: number): string {
   }).join('');
 }
 
+// This choice belongs to the launch screen. In-run edits to a pin should
+// never silently change a restart or a retry from Records.
+export function createOpeningFusion(onPick: () => void) {
+  const row = document.getElementById('opening-fusion')!;
+  const label = row.querySelector('strong')!;
+  const hint = row.querySelector('small')!;
+  let selected = -1;
+  const buttons = WEAPONS.map(({ name, color, effects }, id) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.style.setProperty('--fc', color);
+    button.innerHTML = icon(id);
+    button.title = `${name} · ${effects[0]}`;
+    button.setAttribute('aria-label', `Pin ${name} for the first draft. ${effects[0]}`);
+    button.onclick = () => { onPick(); choose(selected === id ? -1 : id); };
+    row.append(button);
+    return button;
+  });
+
+  function choose(id: number) {
+    selected = id;
+    const weapon = WEAPONS[id];
+    label.textContent = weapon ? `Pinned · ${weapon.name}` : 'Pin a fusion';
+    label.style.color = weapon?.color ?? '';
+    hint.textContent = weapon ? weapon.effects[0]! : 'Guide your first shard offer';
+    buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(id === i)));
+  }
+
+  choose(-1);
+  return {
+    choose,
+    get selected() { return selected; },
+    cycle() { onPick(); choose(selected + 1 === buttons.length ? -1 : selected + 1); },
+  };
+}
+
 export function createFusions(current: () => Game, shards: {name:string}[], select: () => void) {
   const list = document.getElementById('fusion-list')!;
   const tip = document.getElementById('fusion-tip')!;
