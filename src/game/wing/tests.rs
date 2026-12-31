@@ -14,6 +14,10 @@ fn strike_tracks_through_seam_and_switching_preserves_its_cooldown() {
     g.spawn_enemy_near_pos(EnemyKind::Brute, g.player_frame.endpoint(Vec2::X * 250.0));
     let full = g.enemies[0].hp;
     g.update_wing(false);
+    assert_eq!(g.wing_shots(), 0);
+    assert_eq!(g.enemies[0].hp, full);
+    g.time = 0.9;
+    g.update_wing(false);
     assert!(g.enemies[0].hp < full);
     assert_eq!(g.wing_shots(), 1);
     for _ in 0..3 {
@@ -25,6 +29,17 @@ fn strike_tracks_through_seam_and_switching_preserves_its_cooldown() {
     assert_eq!(g.wing_shots(), 6);
     assert_eq!(g.swarm_attacks().len(), 6);
     assert_eq!(g.beams.len(), 6);
+}
+
+#[test]
+fn opening_burst_bypasses_spin_up_and_holding_cannot_repeat_the_fan() {
+    let mut g = game();
+    for _ in 0..10 {
+        g.set_burst_input(true);
+        g.update(DT);
+    }
+    assert_eq!(g.burst_casts(), 1);
+    assert_eq!(g.wing_shots(), 5);
 }
 
 #[test]

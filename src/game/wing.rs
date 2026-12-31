@@ -117,7 +117,10 @@ impl Game {
 
     pub(super) fn update_wing(&mut self, burst: bool) {
         match self.wing.role {
-            Role::Strike if burst || self.time >= self.wing.next_shot => self.wing_fire(burst),
+            // Leave the opening salvo to the pilot. A deliberate Burst overrides spin-up.
+            Role::Strike if burst || self.time >= self.wing.next_shot.max(0.9) => {
+                self.wing_fire(burst)
+            }
             Role::Guard if burst && self.hp() > 0.0 => {
                 let heal = (4.0 + 2.0 * self.wing_level() as f32)
                     .min((self.max_hp() - self.hp()).max(0.0));
