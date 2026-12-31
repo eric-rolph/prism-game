@@ -16,10 +16,11 @@ const facets = [
 const tau = Math.PI * 2;
 
 export function drawWing(canvas: HTMLCanvasElement, game: Game, width: number, height: number,
-  shakeX: number, shakeY: number, reduced: boolean, color: string, flash: number, block: number) {
+  shakeX: number, shakeY: number, reduced: boolean, colors: readonly string[], flash: number, block: number) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const role = game.wing_role();
+  const triad = game.wing_triad() > 0;
   const t = game.timer();
   const theta = game.wing_angle();
   const worldRadius = game.wing_radius();
@@ -31,7 +32,7 @@ export function drawWing(canvas: HTMLCanvasElement, game: Game, width: number, h
   ctx.translate(width * .5 + shakeX, height * .5 + shakeY);
   ctx.lineCap = 'round';
   // A ready shield has three short arcs. Leave space for the red parry clock.
-  if ((role === 1 && game.wing_shield_cd() <= 0) || block > 0) {
+  if (((triad || role === 1) && game.wing_shield_cd() <= 0) || block > 0) {
     ctx.strokeStyle = '#70eaff';
     ctx.globalAlpha = block > 0 ? block : .68;
     ctx.lineWidth = 1.6 + block * 2;
@@ -43,7 +44,7 @@ export function drawWing(canvas: HTMLCanvasElement, game: Game, width: number, h
     }
   }
   const vacuum = game.wing_vacuum() > 0;
-  if ((role === 2 || vacuum) && !reduced) {
+  if ((triad || role === 2 || vacuum) && !reduced) {
     ctx.strokeStyle = '#7cffc7';
     ctx.lineWidth = 1.35;
     for (let i = 0; i < (vacuum ? 14 : 5); i++) {
@@ -57,6 +58,33 @@ export function drawWing(canvas: HTMLCanvasElement, game: Game, width: number, h
       ctx.stroke();
     }
   }
+  if (triad) {
+    ctx.save();
+    ctx.rotate(theta);
+    ctx.globalAlpha = .33;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 6]);
+    ctx.lineDashOffset = -t * 23;
+    ctx.strokeStyle = '#d8f2ff';
+    ctx.beginPath();
+    ctx.moveTo(r, 0);
+    ctx.lineTo(-r*.5, r*.866);
+    ctx.lineTo(-r*.5, -r*.866);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+  }
+  const scale = (width < 560 ? .78 : .95) + .1 * (level - 1);
+  for (let i = 0; i < (triad ? 3 : 1); ++i) {
+    const ship = triad ? i : role;
+    drawShip(ctx, ship, colors[ship]!, theta + i * tau / 3, r, scale, t, level, reduced, flash);
+  }
+  ctx.restore();
+}
+
+function drawShip(ctx: CanvasRenderingContext2D, role: number, color: string, theta: number,
+  r: number, scale: number, t:number, level:number, reduced: boolean, flash:number) {
+  ctx.save();
   ctx.rotate(theta);
   ctx.strokeStyle = color;
   for (let i = 0; i < (reduced ? 1 : 7); ++i) {
@@ -75,7 +103,6 @@ export function drawWing(canvas: HTMLCanvasElement, game: Game, width: number, h
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
-  const scale = (width < 560 ? .78 : .95) + .1 * (level - 1);
   ctx.scale(scale, scale);
   if (!reduced) {
     ctx.shadowColor = color;

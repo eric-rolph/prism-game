@@ -2,7 +2,7 @@
 
 ## December 2026 Kite wingmate
 
-- [Kite](PLAYERS_GUIDE.md#command-kite) follows the pilot in the transported globe frame. Switch between piercing fire, hull protection and gem collection in combat. Core Burst commits one role bonus at cast time. Gems and parries advance a shared level within the run.
+- [Kite](PLAYERS_GUIDE.md#command-kite) follows the pilot in the transported globe frame. Switch between piercing fire, hull protection and gem collection in combat. Each Core Burst marks its role. A full set triggers all three bonuses and an eight-second Triad formation. Repeat casts preserve the other marks. Gems and parries advance a shared level within the run.
 - Strike uses the existing boss seal checks and swarm capsules. Guard applies after armor. Gather uses the swept gem collection pass and gives no additional XP per gem. The pause and run reports show activity across all roles.
 - Test the role switch alongside steering and Burst on a physical controller and a small phone. Watch for pilots camping in Gather after reaching level III. Compare first-draft timing, damage taken and role choice before adjusting ranges or shield cooldowns.
 

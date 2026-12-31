@@ -54,3 +54,16 @@
 @media (max-height: 440px) {
   #wing-voice { top: calc(50% + 35px); }
 }
+.wing-marks { display: flex; gap: 5px; padding-inline: 2px; }
+.wing-marks b { width: 6px; height: 6px; rotate: 45deg; border: 1px solid currentColor; opacity: .52; color: #ffc16e; }
+.wing-marks b:nth-child(2) { color: #78eaff; }
+.wing-marks b:nth-child(3) { color: #84ffd1; }
+.wing-marks .earned { opacity: 1; box-shadow: 0 0 5px currentColor; background: currentColor; }
+@media (max-width: 800px), (max-height: 550px) {
+  .wing-marks { gap: 3px; }
+  .wing-marks b { width: 4px; height: 4px; }
+}
+@media (max-width: 350px) {
+  #wing { gap: 2px; }
+  #wing span { font-size: 8px; }
+}

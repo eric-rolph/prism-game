@@ -272,6 +272,12 @@ export class AudioManager {
     this.music?.setGameState(state);
   }
 
+  public playTriad(): void {
+    if (this.sfxMuted) return;
+    this.playFilteredNoise('bandpass', 290, 5400, 3, .14, .34);
+    this.playFilteredNoise('lowpass', 950, 80, 1.5, .21, .48);
+  }
+
   public playFusionUnlock(id: number, tier: number): void {
     if (!this.sfxMuted) this.fusions?.unlock(id, tier);
   }

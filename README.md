@@ -46,7 +46,7 @@ In Rush, each gate restores your dash. The third fires a shockwave that clears s
 | Pin a recipe | `F` | `X` | Tap the recipe |
 | Pause | `Esc` | `Start` | Pause button |
 
-**[Kite](docs/PLAYERS_GUIDE.md#command-kite)** flies beside you. Press `C` to cycle between Strike, Guard and Gather. Try switching to Guard just before you fire a Burst to repair your hull. Every gem adds one charge and each parry adds five. All three roles upgrade at 24 and 96 charge.
+**[Kite](docs/PLAYERS_GUIDE.md#command-kite)** flies beside you. Press `C` to cycle between Strike, Guard and Gather. Try switching to Guard just before you fire a Burst to repair your hull. Every gem adds one charge and each parry adds five. All three roles upgrade at 24 and 96 charge. Cast once per role to fly with all three ships for eight seconds.
 
 **Core Burst** starts ready. Press `E` for a piercing volley, rapid dashes, a defensive pulse or a lightning field, depending on your core. Dash through a pink shot or time a dash as the red lanes fire to cut six seconds off the 12-second recharge. See [the four powers and their medals](docs/PLAYERS_GUIDE.md#use-your-core-burst).
 

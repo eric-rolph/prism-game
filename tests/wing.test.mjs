@@ -6,9 +6,10 @@ function harness() {
   const style = { setProperty() {} };
   const voice = { style };
   const parts = { kbd:{}, strong:{}, span:{}, i:{style:{}}, path:{setAttribute(){}} };
-  const button = { style, setAttribute(){}, blur(){}, querySelector:key=>parts[key] };
+  const marks = Array.from({length:3}, () => ({classList:{toggle(_, on){this.on = on;}}}));
+  const button = { querySelectorAll:()=>marks, style, setAttribute(){}, blur(){}, querySelector:key=>parts[key] };
   globalThis.document = { getElementById:id=>id === 'wing' ? button : voice };
-  const state = {role:0, level:1, charge:0, shots:0, shield_cd:0, blocked:0, repaired:0, gathered:0, vacuum:0};
+  const state = {marks:0,triad:0,triads:0,role:0, level:1, charge:0, shots:0, shield_cd:0, blocked:0, repaired:0, gathered:0, vacuum:0};
   let time = 0, casts = 0;
   const g = {timer:()=>time, burst_casts:()=>casts};
   for (const key in state) g['wing_' + key] = () => state[key];
@@ -17,9 +18,9 @@ function harness() {
   const frame = (dt = 0, burst = false, touch = false, pad = false) => {
     time += dt;
     if (burst) casts++;
-    hud.update(g, touch, pad);
+    return hud.update(g, touch, pad);
   };
-  return { state, g, hud, frame, voice, button, ...parts };
+  return { state, g, marks, hud, frame, voice, button, ...parts };
 }
 
 test('Kite shows the active role, recharge, block and real amount repaired', () => {
@@ -46,6 +47,26 @@ test('Kite shows the active role, recharge, block and real amount repaired', () 
   assert.ok(voice.hidden);
   assert.match(wingHelp(g, false, true), /Press X/);
   assert.match(wingStats(g), /9 blocked · 4 repaired/);
+});
+
+test('Triad lights one diamond per role and cues the formation only once', () => {
+  const { state, frame, marks, voice, span, g } = harness();
+  frame();
+  state.marks = 1;
+  frame(.1,true);
+  state.role = 2;
+  state.marks = 5;
+  frame(12,true);
+  assert.deepEqual(marks.map(m => m.classList.on), [true,false,true]);
+  assert.match(wingHelp(g, true, false), /Cast in Guard to activate/);
+  state.role = 1;
+  state.marks = 0;
+  state.triad = 8;
+  assert.equal(frame(12,true),true);
+  assert.equal(voice.textContent,'TRIAD · ALL WINGS');
+  assert.equal(span.textContent,'3× 8s');
+  assert.deepEqual(marks.map(m => m.classList.on), [false,false,false]);
+  assert.equal(frame(.1),false);
 });
 
 test('charge rolls over at each tier and switching does not hide an active vacuum', () => {

@@ -137,6 +137,18 @@ impl Game {
         self.inner.wing_level()
     }
 
+    pub fn wing_marks(&self) -> u8 {
+        self.inner.wing_marks()
+    }
+
+    pub fn wing_triad(&self) -> f32 {
+        self.inner.wing_triad()
+    }
+
+    pub fn wing_triads(&self) -> u32 {
+        self.inner.wing_triads()
+    }
+
     pub fn wing_shield_cd(&self) -> f32 {
         self.inner.wing_shield_cd()
     }

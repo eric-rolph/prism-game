@@ -23,6 +23,9 @@ pub(super) struct Wing {
     blocked: f32,
     repaired: f32,
     gathered: u32,
+    marks: u8,
+    triad_end: f32,
+    triads: u32,
 }
 
 impl Game {
@@ -52,6 +55,22 @@ impl Game {
             24..=95 => 2,
             _ => 3,
         }
+    }
+
+    pub fn wing_marks(&self) -> u8 {
+        self.wing.marks
+    }
+
+    pub fn wing_triad(&self) -> f32 {
+        (self.wing.triad_end - self.time).max(0.0)
+    }
+
+    pub fn wing_triads(&self) -> u32 {
+        self.wing.triads
+    }
+
+    fn wing_active(&self, role: Role) -> bool {
+        self.wing.role == role || self.wing_triad() > 0.0
     }
 
     pub fn wing_shield_cd(&self) -> f32 {
@@ -87,7 +106,7 @@ impl Game {
     }
 
     pub(super) fn wing_guard(&mut self, damage: f32) -> f32 {
-        if damage <= 0.0 || self.wing.role != Role::Guard || self.wing_shield_cd() > 0.0 {
+        if damage <= 0.0 || !self.wing_active(Role::Guard) || self.wing_shield_cd() > 0.0 {
             return damage;
         }
         let blocked = damage.min(8.0 + 6.0 * self.wing_level() as f32);
@@ -99,7 +118,7 @@ impl Game {
     pub(super) fn wing_magnet(&self, radius: f32, speed: f32) -> (f32, f32) {
         if self.wing_vacuum() > 0.0 {
             (radius.max(720.0), speed.max(1250.0))
-        } else if self.wing.role == Role::Gather {
+        } else if self.wing_active(Role::Gather) {
             (
                 radius + 75.0 + 50.0 * self.wing_level() as f32,
                 speed * 1.55,
@@ -110,25 +129,37 @@ impl Game {
     }
 
     pub(super) fn wing_collect(&mut self, count: u32) {
-        if self.wing.role == Role::Gather || self.wing_vacuum() > 0.0 {
+        if self.wing_active(Role::Gather) || self.wing_vacuum() > 0.0 {
             self.wing.gathered += count;
         }
     }
 
     pub(super) fn update_wing(&mut self, burst: bool) {
-        match self.wing.role {
-            // Leave the opening salvo to the pilot. A deliberate Burst overrides spin-up.
-            Role::Strike if burst || self.time >= self.wing.next_shot.max(0.9) => {
-                self.wing_fire(burst)
+        // Marks only come from a committed Burst. Repeating a role keeps
+        // previous marks, and a completed set pays all three bonuses once.
+        let mut complete = false;
+        if burst {
+            self.wing.marks |= 1 << self.wing_role();
+            if self.wing.marks == 0b111 {
+                self.wing.marks = 0;
+                self.wing.triad_end = self.time + 8.0;
+                self.wing.triads += 1;
+                complete = true;
             }
-            Role::Guard if burst && self.hp() > 0.0 => {
-                let heal = (4.0 + 2.0 * self.wing_level() as f32)
-                    .min((self.max_hp() - self.hp()).max(0.0));
-                self.wing.repaired += heal;
-                self.player.hp += heal;
-            }
-            Role::Gather if burst => self.wing.vacuum_end = self.time + 2.0,
-            _ => {}
+        }
+        // Leave the opening salvo to the pilot. A deliberate Burst overrides spin-up.
+        let fan = burst && (complete || self.wing.role == Role::Strike);
+        if fan || (self.wing_active(Role::Strike) && self.time >= self.wing.next_shot.max(0.9)) {
+            self.wing_fire(fan);
+        }
+        if burst && (complete || self.wing.role == Role::Guard) && self.hp() > 0.0 {
+            let heal =
+                (4.0 + 2.0 * self.wing_level() as f32).min((self.max_hp() - self.hp()).max(0.0));
+            self.wing.repaired += heal;
+            self.player.hp += heal;
+        }
+        if burst && (complete || self.wing.role == Role::Gather) {
+            self.wing.vacuum_end = self.time + 2.0;
         }
     }
 

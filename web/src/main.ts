@@ -8,7 +8,7 @@ import { drawCrossfire } from './crossfire.js';
 import { drawBossChallenge, FINALE_NAMES } from './bossChallenge.js';
 import './coreBurst.css';
 import './wing.css';
-import { createWingHud, wingHelp, wingStats } from './wing.js';
+import { createWingHud, wingHelp, wingStats, WING_COLORS } from './wing.js';
 import { drawWing } from './wingArt.js';
 import { finishMedals, paintMedals } from './medals.js';
 import { burstStats, createBurstHud, POWERS } from './coreBurst.js';
@@ -1703,7 +1703,7 @@ async function main(): Promise<void> {
     const intensity = Math.min(1.0, totalShardLevels / 65.0 + game.pressure() * .48);
     const bossActive = game.boss_active();
     const eventBits = game.audio_event_bits();
-    wing.update(game, input.usingTouch(), padNow);
+    if (wing.update(game, input.usingTouch(), padNow)) audio.playTriad();
     const burstCharge = burstHud.update(game, eventBits, input.usingTouch(), padNow);
     if (game.is_rush()) rifts.update(game, eventBits, input.usingTouch(), padNow);
     const activeBits = game.active_synergy_bits();
@@ -2105,7 +2105,7 @@ async function main(): Promise<void> {
     );
 
     drawWing(overlayCanvas, game, viewW, viewH, shakeX, shakeY,
-      renderer.getQuality() === 'reduced', wing.color, wing.flash, wing.block);
+      renderer.getQuality() === 'reduced', WING_COLORS, wing.flash, wing.block);
     if (warning) drawCrossfire(overlayCanvas, game, viewW, viewH, shakeX, shakeY, renderer.getQuality() === 'reduced');
     drawBossChallenge(overlayCanvas, game, viewW, viewH, shakeX, shakeY, renderer.getQuality() === 'reduced');
 

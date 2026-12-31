@@ -61,6 +61,8 @@ Kite orbits your pilot in every mode. Press **C**, use **X** on a gamepad, click
 
 The three numbers in each row are for levels I, II and III. Collect **24 charge** to reach level II and **96** for level III. Every gem gives one charge, and every parry gives five. Charge lasts until the end of the run and upgrades all three roles together.
 
+**Complete a Triad.** Use a Burst in each role in any order. The amber, blue and mint diamonds light up as you cast. Repeating a role keeps your other diamonds. Lighting all three fires the fan, repairs hull and activates the vacuum together, then gives you all three ships for eight seconds. The shield keeps its six-second cooldown. The diamonds reset, and any new cast starts your next set. When the formation ends, Kite keeps your selected role.
+
 Try firing a Burst in Gather, then switching straight back to Strike. The vacuum keeps working for the full two seconds. Switching doesn’t refresh the shield or the firing timer. A failed seal challenge still damages you. Open Pause to see what Kite has fired, blocked, repaired and collected. The gem count includes all pickups while Gather or its vacuum was active.
 
 ## Use your Core Burst

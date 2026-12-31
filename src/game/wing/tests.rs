@@ -79,6 +79,7 @@ fn only_the_role_on_a_successful_cast_gets_the_bonus() {
     g.set_burst_input(true);
     g.update(DT);
     assert_eq!(g.wing_vacuum(), 0.0);
+    assert_eq!(g.wing_marks(), 0b010);
     assert_eq!(g.burst_casts(), 1);
     assert_eq!(g.wing_shots(), 0);
 }
@@ -109,6 +110,53 @@ fn gather_collects_distant_real_gems_without_duplicating_xp() {
     assert_eq!(g.xp, 3);
     g.time += 2.0;
     assert_eq!(g.wing_magnet(100.0, 400.0), (100.0, 400.0));
+}
+
+#[test]
+fn all_six_orders_complete_once_and_expire_without_changing_the_selected_role() {
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 2, 0],
+        [1, 0, 2],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let mut g = game();
+        for (n, role) in [order[0], order[1], order[0], order[2]]
+            .into_iter()
+            .enumerate()
+        {
+            g.time = 12.0 * n as f32;
+            while g.wing_role() != role {
+                g.cycle_wing();
+            }
+            let shots = g.wing_shots();
+            g.player.hp = 50.0;
+            g.update_wing(true);
+            if n < 3 {
+                assert_eq!(g.wing_triads(), 0);
+                assert_ne!(g.wing_marks(), 0);
+            } else {
+                assert_eq!(g.wing_shots(), shots + 5);
+                assert_eq!(g.hp(), 56.0);
+                assert_eq!(g.wing_vacuum(), 2.0);
+            }
+        }
+        assert_eq!(g.wing_triads(), 1);
+        assert_eq!(g.wing_marks(), 0);
+        assert_eq!(g.wing_triad(), 8.0);
+        g.time += 3.0;
+        assert_eq!(g.wing_guard(10.0), 0.0);
+        assert_eq!(g.wing_magnet(100.0, 400.0).0, 225.0);
+        g.time += 5.0;
+        assert_eq!(g.wing_triad(), 0.0);
+        assert_eq!(g.wing_role(), order[2]);
+        assert_eq!(g.wing_active(Role::Gather), order[2] == 2);
+        assert_eq!(g.wing_shield_cd(), 1.0);
+        g.restart();
+        assert_eq!(g.wing_triads(), 0);
+    }
 }
 
 #[test]
