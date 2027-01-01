@@ -87,7 +87,7 @@ Prism is now a playable browser bullet-heaven with:
 - The death/victory screen now tells the build story and saves local best runs. The remaining replay work is optional endless mode and any meta-progression, both gated behind balance confidence.
 - Procedural audio is shipped. Future audio work should be tuning and new event voices for new mechanics, not a new asset pipeline.
 - Balance now needs measured playtests at the full 15-minute length: time-to-death, rank curve, kill count, damage sources, shard pick order, synergy/evolution timing, entity pressure, and common winning shard clusters.
-- Older docs still contain useful designs, but some status tables are stale. Treat `docs/ENEMY_WAVE_DESIGN.md` as a boss/enemy idea bank and `docs/GENRE_GAP_ANALYSIS.md` as historical context.
+- Older docs still contain useful designs, but some status tables are stale. Treat `docs/ENEMY_WAVE_DESIGN.md` as a boss/enemy idea bank.
 
 ## Senior Game-Dev Direction
 
